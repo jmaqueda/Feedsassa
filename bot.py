@@ -76,9 +76,10 @@ logging.basicConfig(
 log = logging.getLogger("tausendsassa")
 
 # ─── Intents & COG-Liste ────────────────────────────────────────────────────
+# Default (non-privileged) intents only: nothing left reads message content
+# in guilds or member events. DM content, which the feedback cog records, is
+# delivered without the Message Content intent.
 intents = discord.Intents.default()
-intents.message_content = True
-intents.members = True
 
 COGS = ["cogs.feeds", "cogs.help", "cogs.feedback"]
 

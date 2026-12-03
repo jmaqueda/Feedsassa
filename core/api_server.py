@@ -35,17 +35,34 @@ def _cache_set(key: str, value: Any) -> None:
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
-def _user_info(bot: Any, user_id: int) -> dict[str, str | None]:
-    """Look up user name + avatar URL from Discord. Returns None values on miss."""
+_USER_TTL = 3600  # seconds; names and avatars change rarely
+
+
+async def _user_info(bot: Any, user_id: int) -> dict[str, str | None]:
+    """Look up user name + avatar URL from Discord. Returns None values on miss.
+
+    The bot runs without the members intent, so most users aren't in the
+    client cache: fall back to the REST API (as handle_dm does) and cache the
+    result, unknown accounts included, for an hour.
+    """
+    miss: dict[str, str | None] = {"user_name": None, "user_avatar_url": None}
+    key = f"user:{user_id}"
+    entry = _guild_cache.get(key)
+    if entry and time.time() - entry[0] < _USER_TTL:
+        return entry[1]
     try:
         user = bot.get_user(user_id)
         if user is None:
-            return {"user_name": None, "user_avatar_url": None}
+            user = await bot.fetch_user(user_id)
         name = user.display_name or user.name
         avatar = str(user.avatar.url) if user.avatar else str(user.default_avatar.url)
-        return {"user_name": name, "user_avatar_url": avatar}
+        info: dict[str, str | None] = {"user_name": name, "user_avatar_url": avatar}
+    except discord.NotFound:
+        info = miss
     except Exception:
-        return {"user_name": None, "user_avatar_url": None}
+        return miss  # transient (network, rate limit): don't cache
+    _cache_set(key, info)
+    return info
 
 
 def _bot_avatar(bot: Any) -> str | None:
@@ -142,7 +159,7 @@ async def handle_user_info(request: web.Request) -> web.Response:
     except (ValueError, KeyError):
         return web.json_response({"error": "invalid user_id"}, status=400)
 
-    info = _user_info(bot, user_id)
+    info = await _user_info(bot, user_id)
     return web.json_response(info)
 
 
@@ -162,7 +179,7 @@ async def handle_users_batch(request: web.Request) -> web.Response:
             uid = int(part)
         except ValueError:
             continue
-        result[str(uid)] = _user_info(bot, uid)
+        result[str(uid)] = await _user_info(bot, uid)
 
     return web.json_response(result)
 
