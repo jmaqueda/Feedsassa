@@ -299,7 +299,7 @@ class _PreviewConfirmButton(discord.ui.Button):
             "avatar_url": L.avatar_url,
             "embed_template": tpl,
         }
-        ok = await L.cog.add_feed(interaction.guild.id, new_feed)
+        ok = await L.cog.add_feed(interaction.guild.id, new_feed, actor=interaction.user)
 
         from core.feeds_dashboard import build_feeds_dashboard
         await interaction.edit_original_response(view=await build_feeds_dashboard(L.cog, interaction.guild.id))

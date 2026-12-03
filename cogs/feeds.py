@@ -21,6 +21,7 @@ from core.retry_handler import retry_handler
 from core.config import config
 from core.validation import ConfigValidator
 from core.timezone_util import get_current_time, get_current_timestamp
+from core import feed_events
 from core import feeds_cv2
 from core import feeds_video
 from discord.webhook.async_ import _WebhookState
@@ -98,9 +99,12 @@ class FeedCog(commands.Cog):
             feeds = await self.bot.db.feeds.get_guild_feeds(guild.id, enabled_only=False)
             if feeds:
                 self._feeds_cache[guild.id] = [self._feed_to_dict(f) for f in feeds]
-                # Initialize stats
+                # Initialize stats. Fetch failures continue from the database so
+                # an outage spanning a restart isn't reported twice, and its
+                # recovery still reaches the web panel Log.
                 self.stats[guild.id] = {
-                    f.name: {"last_run": None, "last_success": None, "failures": 0, "delivery_failures": 0}
+                    f.name: {"last_run": None, "last_success": None,
+                             "failures": f.failure_count or 0, "delivery_failures": 0}
                     for f in feeds
                 }
 
@@ -145,11 +149,13 @@ class FeedCog(commands.Cog):
         if guild_id in self.stats:
             self.stats[guild_id].pop(name, None)
 
-    async def _record_delivery_failure(self, guild_id: int, feed_cfg: dict):
+    async def _record_delivery_failure(self, guild_id: int, feed_cfg: dict,
+                                       reason: str = "nothing could be posted"):
         """Record a poll cycle in which a feed's entries could not be delivered
         by any means (webhook and bot fallback both failed, or the channel is
         gone). After FAILURE_THRESHOLD consecutive such cycles the feed is
         deleted, so broken feeds in guilds we can't fix don't linger forever.
+        Both steps go to the guild's web panel Log with `reason`.
         """
         name = feed_cfg.get("name")
         st = self.stats.setdefault(guild_id, {}).setdefault(
@@ -157,20 +163,37 @@ class FeedCog(commands.Cog):
         st["delivery_failures"] = st.get("delivery_failures", 0) + 1
         count = st["delivery_failures"]
         self.log.warning(
-            "Feed '%s' in guild %s failed delivery (%d/%d consecutive failures)",
-            name, guild_id, count, FAILURE_THRESHOLD)
+            "Feed '%s' in guild %s failed delivery (%d/%d consecutive failures): %s",
+            name, guild_id, count, FAILURE_THRESHOLD, reason)
 
-        if count >= FAILURE_THRESHOLD:
+        if count < FAILURE_THRESHOLD:
+            await feed_events.record(
+                self.bot.db, guild_id, "warning", "delivery_failed",
+                f"Couldn't deliver new entries ({count}/{FAILURE_THRESHOLD}): {reason}. "
+                f"The feed is deleted after {FAILURE_THRESHOLD} failed polls in a row.",
+                feed_cfg)
+        else:
             feed_id = feed_cfg.get("id")
             self.log.warning(
                 "Deleting feed '%s' (id=%s) in guild %s after %d consecutive delivery failures",
                 name, feed_id, guild_id, count)
+            # Recorded before the delete so the event still links to the feed row.
+            await feed_events.record(
+                self.bot.db, guild_id, "error", "feed_auto_deleted",
+                f"Feed deleted after {count} failed deliveries in a row: {reason}. "
+                f"Fix the cause, then add it again.", feed_cfg)
             try:
                 if feed_id and self.bot.db:
                     await self.bot.db.feeds.delete_feed(feed_id)
             except Exception:
                 self.log.exception("Failed to delete broken feed '%s' (id=%s)", name, feed_id)
             self._evict_feed(guild_id, name)
+
+    @staticmethod
+    def _entry_label(entry: dict) -> str:
+        """Short name of an entry for the web panel Log: its title, else its link."""
+        label = str(entry.get("title") or entry.get("entry_link") or "an entry").strip()
+        return label if len(label) <= 120 else label[:119] + "…"
 
     def _reset_delivery_failures(self, guild_id: int, feed_cfg: dict):
         """Clear a feed's consecutive delivery-failure streak after a success."""
@@ -188,6 +211,12 @@ class FeedCog(commands.Cog):
                 embed_template = {}
 
         tpl = embed_template or {}
+        # One colour per feed: the color column, else the template's colour
+        # (older /feeds writes only set the template). CV2 cards, /feeds and
+        # the web panel all show and edit this value; writers keep both in sync.
+        color = feed.color
+        if color is None and isinstance(tpl, dict):
+            color = tpl.get("color")
         return {
             "id": feed.id,
             "name": feed.name,
@@ -196,7 +225,7 @@ class FeedCog(commands.Cog):
             "webhook_url": feed.webhook_url,
             "username": feed.username,
             "avatar_url": feed.avatar_url,
-            "color": feed.color,
+            "color": color,
             "max_items": feed.max_items,
             "crosspost": feed.crosspost,
             "embed_template": tpl,
@@ -217,8 +246,30 @@ class FeedCog(commands.Cog):
 
         return []
 
-    async def add_feed(self, guild_id: int, feed_data: dict) -> bool:
-        """Add a new feed to the database"""
+    def _channel_label(self, channel_id) -> str:
+        """'#name' for a channel the bot can see, else 'channel <id>' (web panel Log)."""
+        try:
+            ch = self.bot.get_channel(int(channel_id)) if channel_id else None
+        except (TypeError, ValueError):
+            ch = None
+        return f"#{ch.name}" if ch else f"channel {channel_id}"
+
+    async def _record_feed_change(self, guild_id: int, old: dict, updates: dict, actor) -> None:
+        """Web panel Log entries for an admin's edit of a feed via /feeds."""
+        cfg = {"id": old.get("id"), "name": updates.get("name", old.get("name"))}
+        if "enabled" in updates and bool(updates["enabled"]) != bool(old.get("enabled", True)):
+            on = bool(updates["enabled"])
+            await feed_events.record(
+                self.bot.db, guild_id, "info", "feed_enabled" if on else "feed_disabled",
+                "Enabled the feed." if on else
+                "Disabled the feed: it doesn't post until it's enabled again.", cfg, actor)
+        changes = feed_events.describe_feed_changes(old, updates, self._channel_label)
+        if changes:
+            await feed_events.record(self.bot.db, guild_id, "info", "feed_updated",
+                                     "Changed " + "; ".join(changes) + ".", cfg, actor)
+
+    async def add_feed(self, guild_id: int, feed_data: dict, actor=None) -> bool:
+        """Add a new feed to the database. `actor`: the admin, for the web panel Log."""
         if not self.bot.db:
             return False
 
@@ -227,6 +278,9 @@ class FeedCog(commands.Cog):
         tpl = feed_data.get("embed_template")
         if tpl:
             tpl["cv2"] = True
+            # Store the chosen colour in the column too: CV2 cards read it there.
+            if feed_data.get("color") is None and tpl.get("color") is not None:
+                feed_data["color"] = tpl["color"]
         else:
             feed_data["embed_template"] = {"cv2": True}
 
@@ -243,19 +297,31 @@ class FeedCog(commands.Cog):
             self.stats[guild_id][feed.name] = {"last_run": None, "last_success": None, "failures": 0, "delivery_failures": 0}
 
             self.log.info(f"Added feed '{feed.name}' for guild {guild_id}")
+            cats = feed_events.categories_of(feed_data.get("embed_template"))
+            await feed_events.record(
+                self.bot.db, guild_id, "info", "feed_added",
+                f"Added the feed, posting to {self._channel_label(feed.channel_id)}: {feed.feed_url}"
+                + (f" (only categories: {', '.join(cats)})" if cats else ""),
+                {"id": feed.id, "name": feed.name}, actor)
             return True
         except Exception as e:
             self.log.error(f"Error adding feed: {e}")
             return False
 
-    async def remove_feed(self, guild_id: int, feed_name: str) -> bool:
-        """Remove a feed from the database"""
+    async def remove_feed(self, guild_id: int, feed_name: str, actor=None) -> bool:
+        """Remove a feed from the database. `actor`: the admin, for the web panel Log."""
         if not self.bot.db:
             return False
 
         try:
+            cached = next((f for f in self._feeds_cache.get(guild_id, []) if f["name"] == feed_name), {})
             result = await self.bot.db.feeds.delete_feed_by_name(guild_id, feed_name)
             if result:
+                # The row is gone, so the event keeps the name only.
+                await feed_events.record(
+                    self.bot.db, guild_id, "info", "feed_deleted",
+                    "Deleted the feed" + (f" ({cached['feed_url']})." if cached.get("feed_url") else "."),
+                    {"name": feed_name}, actor)
                 # Update cache
                 if guild_id in self._feeds_cache:
                     self._feeds_cache[guild_id] = [
@@ -271,8 +337,8 @@ class FeedCog(commands.Cog):
             self.log.error(f"Error removing feed: {e}")
             return False
 
-    async def update_feed(self, guild_id: int, feed_name: str, updates: dict) -> bool:
-        """Update a feed in the database"""
+    async def update_feed(self, guild_id: int, feed_name: str, updates: dict, actor=None) -> bool:
+        """Update a feed in the database. `actor`: the admin, for the web panel Log."""
         if not self.bot.db:
             return False
 
@@ -280,6 +346,12 @@ class FeedCog(commands.Cog):
             feed = await self.bot.db.feeds.get_feed_by_name(guild_id, feed_name)
             if not feed:
                 return False
+            old = self._feed_to_dict(feed)
+            # The Edit modal sets the colour in the template; keep the color
+            # column (what CV2 cards use) in step with it.
+            new_tpl = updates.get("embed_template")
+            if isinstance(new_tpl, dict) and new_tpl.get("color") is not None and "color" not in updates:
+                updates = {**updates, "color": new_tpl["color"]}
 
             updated = await self.bot.db.feeds.update_feed(feed.id, **updates)
             if updated:
@@ -287,6 +359,7 @@ class FeedCog(commands.Cog):
                 feeds = await self.bot.db.feeds.get_guild_feeds(guild_id, enabled_only=False)
                 self._feeds_cache[guild_id] = [self._feed_to_dict(f) for f in feeds]
                 self.log.info(f"Updated feed '{feed_name}' for guild {guild_id}")
+                await self._record_feed_change(guild_id, old, updates, actor)
                 return True
             return False
         except Exception as e:
@@ -345,6 +418,7 @@ class FeedCog(commands.Cog):
         """Get webhook for channel from cache or create new one"""
         webhook = None
 
+        replaced = False
         if channel.id in self._webhook_cache:
             webhook = self._webhook_cache[channel.id]
             try:
@@ -354,6 +428,7 @@ class FeedCog(commands.Cog):
                 del self._webhook_cache[channel.id]
                 await self._delete_webhook_cache(channel.id)
                 webhook = None
+                replaced = True
             except Exception:
                 webhook = None
 
@@ -368,6 +443,15 @@ class FeedCog(commands.Cog):
                 self._webhook_denied.discard(channel.id)
                 await self._save_webhook(channel.id, webhook)
                 self.log.info(f"Created new webhook for channel #{channel.name}")
+                guild_id = getattr(getattr(channel, "guild", None), "id", None)
+                if guild_id:
+                    await feed_events.record(
+                        self.bot.db, guild_id, "info", "webhook_created",
+                        (f"The feed webhook in #{channel.name} was deleted, so the bot created a new one."
+                         if replaced else
+                         f"Created a webhook in #{channel.name} so feeds there post with their own "
+                         f"name and avatar (listed under the channel's Integrations)."),
+                        {"name": feed_name})
             except discord.Forbidden:
                 self._webhook_denied.add(channel.id)
                 self.log.error(f"No permission to create webhook in #{channel.name}")
@@ -477,6 +561,9 @@ class FeedCog(commands.Cog):
                 if st.get("failures", 0) >= FAILURE_THRESHOLD:
                     self.log.info("Feed '%s' (guild %s) is fetching again after %d failed polls",
                                   name, guild_id, st["failures"])
+                    await feed_events.record(
+                        self.bot.db, guild_id, "info", "fetch_recovered",
+                        f"Fetching again after {st['failures']} failed polls.", feed_cfg)
                 st["failures"] = 0
                 st["last_success"] = now
                 if feed_id and self.bot.db:
@@ -487,14 +574,22 @@ class FeedCog(commands.Cog):
                 if parsed is not None:
                     try:
                         embeds = await rss.extract_new_embeds(parsed, feed_cfg, guild_id, self.bot.db)
-                    except Exception:
+                    except Exception as exc:
                         self.log.exception(f"Failed to extract embeds for {name} in guild {guild_id}")
+                        await feed_events.record(
+                            self.bot.db, guild_id, "error", "read_failed",
+                            f"Couldn't read the feed's entries: {feed_events.short_error(exc)}",
+                            feed_cfg)
             else:
                 st["failures"] = st.get("failures", 0) + 1
                 if st["failures"] == FAILURE_THRESHOLD:
                     # Once per outage; the reason of every poll is in the DEBUG log.
                     self.log.warning("Feed '%s' (guild %s) failed %d polls in a row: %s",
                                      name, guild_id, st["failures"], fail_reason)
+                    await feed_events.record(
+                        self.bot.db, guild_id, "warning", "fetch_failing",
+                        f"Couldn't fetch the feed {st['failures']} polls in a row: "
+                        f"{fail_reason}. The bot keeps trying every poll.", feed_cfg)
                 if feed_id and self.bot.db:
                     try:
                         await self.bot.db.feeds.increment_failure_count(feed_id)
@@ -568,6 +663,10 @@ class FeedCog(commands.Cog):
                             await msg.publish()
                         except discord.HTTPException as exc:
                             self.log.warning("Publish failed for %s: %s", name, exc)
+                            await feed_events.record(
+                                self.bot.db, guild_id, "warning", "publish_failed",
+                                "Posted, but couldn't publish (crosspost) it: "
+                                f"{feed_events.short_error(exc)}", feed_cfg)
 
                     if not is_update:
                         await self._post_video_followup(channel, feed_cfg, e, entry_link)
@@ -580,6 +679,10 @@ class FeedCog(commands.Cog):
                 self._evict_feed(guild_id, name)
             except Exception as ex:
                 self.log.exception("Failed to process embed for %s: %s", name, ex)
+                await feed_events.record(
+                    self.bot.db, guild_id, "error", "post_failed",
+                    f"Couldn't post \"{self._entry_label(e)}\": {feed_events.short_error(ex)}",
+                    feed_cfg)
 
         return posts_made, updates_made
 
@@ -740,6 +843,10 @@ class FeedCog(commands.Cog):
                             await msg.publish()
                         except discord.HTTPException as exc:
                             self.log.warning("Publish failed for %s: %s", name, exc)
+                            await feed_events.record(
+                                self.bot.db, guild_id, "warning", "publish_failed",
+                                "Posted, but couldn't publish (crosspost) it: "
+                                f"{feed_events.short_error(exc)}", feed_cfg)
 
                     if not is_update:
                         await self._post_video_followup(channel, feed_cfg, e, entry_link)
@@ -752,6 +859,10 @@ class FeedCog(commands.Cog):
                 self._evict_feed(guild_id, name)
             except Exception as ex:
                 self.log.exception("Failed to process CV2 entry for %s: %s", name, ex)
+                await feed_events.record(
+                    self.bot.db, guild_id, "error", "post_failed",
+                    f"Couldn't post \"{self._entry_label(e)}\": {feed_events.short_error(ex)}",
+                    feed_cfg)
 
         return posts_made, updates_made
 
@@ -781,8 +892,14 @@ class FeedCog(commands.Cog):
                     await msg.publish()
                 except discord.HTTPException as exc:
                     self.log.warning("Publish failed for %s video: %s", name, exc)
-        except Exception:
+        except Exception as exc:
             self.log.warning("Video follow-up failed for %s", name, exc_info=True)
+            guild_id = getattr(getattr(channel, "guild", None), "id", None)
+            if guild_id:
+                await feed_events.record(
+                    self.bot.db, guild_id, "warning", "video_failed",
+                    "Posted the card, but not the video below it: "
+                    f"{feed_events.short_error(exc)}", feed_cfg)
 
     async def _post_raw_video_url(self, channel, feed_cfg: dict, entry: dict, guild_id: int,
                                    guid: str, video_url: str, is_update: bool, message_info):
@@ -821,6 +938,10 @@ class FeedCog(commands.Cog):
                     await msg.publish()
                 except discord.HTTPException as exc:
                     self.log.warning("Publish failed for %s: %s", name, exc)
+                    await feed_events.record(
+                        self.bot.db, guild_id, "warning", "publish_failed",
+                        "Posted, but couldn't publish (crosspost) it: "
+                        f"{feed_events.short_error(exc)}", feed_cfg)
 
     @tasks.loop(minutes=POLL_INTERVAL_MINUTES, reconnect=True)
     async def poll_loop(self):
@@ -875,7 +996,9 @@ class FeedCog(commands.Cog):
                     self.log.warning(
                         "Channel %s for feed '%s' (guild %s) not found; nothing delivered",
                         feed_cfg["channel_id"], feed_cfg.get("name"), guild_id)
-                    await self._record_delivery_failure(guild_id, feed_cfg)
+                    await self._record_delivery_failure(
+                        guild_id, feed_cfg,
+                        f"channel {feed_cfg['channel_id']} doesn't exist or the bot can't see it")
                     continue
                 if feed_cfg.get("cv2"):
                     p, u = await self._post_cv2(guild_id, feed_cfg, channel, embeds)
@@ -889,7 +1012,11 @@ class FeedCog(commands.Cog):
                 # Skip feeds evicted out-of-band during posting (stats entry gone).
                 if channel.id in self._webhook_denied or p + u == 0:
                     if feed_cfg.get("name") in self.stats.get(guild_id, {}):
-                        await self._record_delivery_failure(guild_id, feed_cfg)
+                        reason = (f"the bot can't create a webhook in #{channel.name} "
+                                  f"(it needs the Manage Webhooks permission there)"
+                                  if channel.id in self._webhook_denied else
+                                  "none of the new entries could be posted (see the errors above)")
+                        await self._record_delivery_failure(guild_id, feed_cfg, reason)
                 else:
                     self._reset_delivery_failures(guild_id, feed_cfg)
 
@@ -937,6 +1064,11 @@ class FeedCog(commands.Cog):
                 await rss.cleanup_old_entries(guild_id, self.bot.db)
             except Exception:
                 self.log.exception(f"Error during cleanup for guild {guild_id}")
+        try:
+            removed = await self.bot.db.events.cleanup(days=30)
+            self.log.info("Pruned %d web panel Log events older than 30 days", removed)
+        except Exception as exc:
+            self.log.warning("Couldn't prune web panel Log events: %s", exc)
 
     @poll_loop.before_loop
     async def before_poll(self):

@@ -12,6 +12,7 @@ import asyncpg
 if TYPE_CHECKING:
     from db.repositories.feed_repository import FeedRepository
     from db.repositories.cache_repository import CacheRepository
+    from db.repositories.event_repository import EventRepository
     from db.repositories.feedback_repository import FeedbackRepository
     from db.repositories.guild_repository import GuildRepository
 
@@ -126,6 +127,14 @@ class DatabaseManager:
             from db.repositories.cache_repository import CacheRepository
             self._repositories['cache'] = CacheRepository(self.pool)
         return self._repositories['cache']
+
+    @property
+    def events(self) -> 'EventRepository':
+        """Get the bot event repository (web panel Log card)."""
+        if 'events' not in self._repositories:
+            from db.repositories.event_repository import EventRepository
+            self._repositories['events'] = EventRepository(self.pool)
+        return self._repositories['events']
 
     @property
     def feedback(self) -> 'FeedbackRepository':

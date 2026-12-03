@@ -134,9 +134,16 @@
                        class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
               </div>
               <div>
-                <label class="text-xs text-muted">Color</label>
-                <input name="color" type="color" value="{{ format_color_hex(feed.color) or '#5865F2' }}"
-                       class="w-full mt-0.5 h-9 rounded bg-bg border border-border cursor-pointer focus:outline-none focus:border-discord" />
+                <label class="text-xs text-muted" for="color-{{ feed.id }}">Color (name/RGB/hex)</label>
+                {# Same setting and input as the Edit button in /feeds. #}
+                <div class="flex gap-1 mt-0.5">
+                  <input type="color" value="#{{ feed_color_hex(feed) }}" aria-label="Pick a colour"
+                         data-color-text="color-{{ feed.id }}"
+                         class="color-swatch h-8 w-9 flex-shrink-0 rounded bg-bg border border-border cursor-pointer" />
+                  <input id="color-{{ feed.id }}" name="color" value="{{ feed_color_hex(feed) }}" maxlength="50"
+                         placeholder="e.g. red, 214,25,33 or D61921"
+                         class="color-text flex-1 min-w-0 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
+                </div>
               </div>
             </div>
             <div class="flex gap-2">
@@ -228,9 +235,14 @@
                      class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
             </div>
             <div>
-              <label class="text-xs text-muted">Color</label>
-              <input name="color" type="color" value="#5865F2"
-                     class="w-full mt-0.5 h-9 rounded bg-bg border border-border cursor-pointer focus:outline-none focus:border-discord" />
+              <label class="text-xs text-muted" for="color-new">Color (name/RGB/hex)</label>
+              <div class="flex gap-1 mt-0.5">
+                <input type="color" value="#3498DB" aria-label="Pick a colour" data-color-text="color-new"
+                       class="color-swatch h-8 w-9 flex-shrink-0 rounded bg-bg border border-border cursor-pointer" />
+                <input id="color-new" name="color" value="3498DB" maxlength="50"
+                       placeholder="e.g. red, 214,25,33 or D61921"
+                       class="color-text flex-1 min-w-0 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
+              </div>
             </div>
           </div>
           <button type="submit"
@@ -307,6 +319,72 @@
     {% endif %}
   </div>
 
+  {# ── Log ── #}
+  {# This server's events (table bot_events): feed problems the bot hit (fetch
+     outages and recoveries, failed deliveries, posting errors, auto-deleted
+     feeds, new webhooks) and admin changes from /feeds or this panel. #}
+  <div class="card p-5 flex flex-col" id="log">
+    <div class="flex items-center justify-between gap-2 mb-4">
+      <h2 class="font-semibold text-white flex items-center gap-2">
+        <span class="text-lg">📋</span> Log
+        {% if log_problems_24h %}
+        <span class="badge-warn text-xs px-1.5 py-0.5 rounded">{{ log_problems_24h }} in 24h</span>
+        {% endif %}
+      </h2>
+      {% if events %}
+      <div class="flex gap-1" id="log-filters">
+        {% for key, text in [('all', 'All'), ('problem', 'Problems'), ('change', 'Changes')] %}
+        <button type="button" data-filter="{{ key }}"
+                class="log-filter text-xs px-2 py-0.5 rounded border border-border {% if key == 'all' %}bg-surface-2 text-white{% else %}text-muted{% endif %}">
+          {{ text }}
+        </button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% if events is none %}
+    <p class="text-sm text-muted text-center py-4">
+      The Log needs a database update: run <code class="text-text-2">db/migrations/002_bot_events.sql</code>.
+    </p>
+    {% elif events %}
+    {% set level_badges = {'error': 'badge-off', 'warning': 'badge-warn', 'info': 'badge-on'} %}
+    <div class="relative flex-1 min-h-80">
+    <div class="absolute inset-0 space-y-2 overflow-y-auto pr-1">
+      {% for ev in events %}
+      {% set group = 'change' if ev.source in ('discord', 'panel') else ('problem' if ev.level != 'info' else 'other') %}
+      <div class="log-entry rounded-lg bg-surface-2 p-3" data-group="{{ group }}">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-xs px-1.5 py-0.5 rounded flex-shrink-0 {{ level_badges.get(ev.level, 'bg-surface-2 text-muted') }}">
+              {{ ev.level | capitalize }}
+            </span>
+            {% if ev.feed_name %}
+            <span class="text-xs text-white truncate">{{ ev.feed_name }}</span>
+            {% endif %}
+            {% if ev.source in ('discord', 'panel') %}
+            <span class="text-xs text-muted truncate">
+              by {{ ev.actor_name or 'an admin' }} · {{ 'Web Panel' if ev.source == 'panel' else 'Discord' }}
+            </span>
+            {% endif %}
+          </div>
+          <span class="text-xs text-muted flex-shrink-0" title="{{ ev.created_at.isoformat() if ev.created_at else '' }}">
+            {{ ev.created_at.strftime('%m-%d %H:%M') ~ ' UTC' if ev.created_at else '' }}
+          </span>
+        </div>
+        <p class="text-sm text-text-2">{{ ev.message }}</p>
+      </div>
+      {% endfor %}
+      <p id="log-empty" class="text-sm text-muted text-center py-4" hidden>Nothing in this view.</p>
+    </div>
+    </div>
+    {% else %}
+    <p class="text-sm text-muted text-center py-4">
+      Nothing yet. Feed problems (failed fetches or posts, deleted feeds) and changes
+      admins make to feeds show up here.
+    </p>
+    {% endif %}
+  </div>
+
   {# ── Server Settings ── #}
   <div class="card p-5">
     <div class="flex items-center justify-between mb-4">
@@ -375,6 +453,55 @@ function showTab(name) {
     btn.classList.add('bg-surface', 'text-white', 'border', 'border-border', 'border-b-0', '-mb-px');
   }
 }
+
+// Feed colour: the text field takes what the /feeds Edit modal takes (a name,
+// "R, G, B" or hex); the swatch previews it and picking a swatch fills it in.
+// The server validates with the bot's own parser, so this is preview only.
+const COLOR_NAMES = {{ color_names_json | safe }};
+function parseColor(text) {
+  const s = (text || '').trim();
+  if (!s) return null;
+  const named = COLOR_NAMES[s.toLowerCase()];
+  if (named) return named;
+  let m = s.match(/^#?([0-9a-fA-F]{6})$/);
+  if (m) return '#' + m[1].toUpperCase();
+  m = s.split(',').map(p => p.trim());
+  if (m.length === 3 && m.every(p => /^\d{1,3}$/.test(p) && +p <= 255)) {
+    return '#' + m.map(p => (+p).toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+  return null;
+}
+document.querySelectorAll('.color-swatch').forEach(swatch => {
+  const text = document.getElementById(swatch.dataset.colorText);
+  if (!text) return;
+  swatch.addEventListener('input', () => { text.value = swatch.value.slice(1).toUpperCase(); text.style.borderColor = ''; });
+  text.addEventListener('input', () => {
+    const hex = parseColor(text.value);
+    if (hex) swatch.value = hex.toLowerCase();
+    text.style.borderColor = (hex || !text.value.trim()) ? '' : 'var(--color-bad, #d03b3b)';
+  });
+});
+
+// Log card filters: All / Problems (warnings, errors) / Changes (admin actions)
+document.querySelectorAll('.log-filter').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const want = btn.dataset.filter;
+    let shown = 0;
+    document.querySelectorAll('.log-entry').forEach(el => {
+      const show = want === 'all' || el.dataset.group === want;
+      el.hidden = !show;
+      if (show) shown++;
+    });
+    const empty = document.getElementById('log-empty');
+    if (empty) empty.hidden = shown > 0;
+    document.querySelectorAll('.log-filter').forEach(b => {
+      const on = b === btn;
+      b.classList.toggle('bg-surface-2', on);
+      b.classList.toggle('text-white', on);
+      b.classList.toggle('text-muted', !on);
+    });
+  });
+});
 
 // RSS feed URL validation
 let _validateTimer = null;

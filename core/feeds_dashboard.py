@@ -152,7 +152,7 @@ class FeedDetailLayout(discord.ui.LayoutView):
         super().__init__(timeout=300)
         kind = "Bluesky" if _is_bluesky(feed["feed_url"]) else "RSS"
         enabled = feed.get("enabled", True)
-        color = (feed.get("embed_template") or {}).get("color", 0x3498DB)
+        color = _feed_color(feed)
         cats = _feed_categories(feed)
         container = discord.ui.Container(accent_colour=discord.Colour(BLURPLE))
         lines = [
@@ -174,6 +174,15 @@ class FeedDetailLayout(discord.ui.LayoutView):
         row2.add_item(_CategoriesButton(cog, feed))
         container.add_item(row2)
         self.add_item(container)
+
+
+def _feed_color(feed: dict) -> int:
+    """The colour CV2 cards use: the feed's color (column), else the template's,
+    else the default blue. Same value the web panel shows and edits."""
+    color = feed.get("color")
+    if color is None:
+        color = (feed.get("embed_template") or {}).get("color")
+    return 0x3498DB if color is None else int(color)
 
 
 def _feed_categories(feed: dict) -> List[str]:
@@ -206,7 +215,8 @@ class _CategoriesModal(discord.ui.Modal):
             tpl["categories"] = cats
         else:
             tpl.pop("categories", None)
-        ok = await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"embed_template": tpl})
+        ok = await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"embed_template": tpl},
+                                         actor=interaction.user)
         feeds = await self.cog.get_guild_feeds(interaction.guild.id)
         feed = next((f for f in feeds if f["name"] == self.feed["name"]), self.feed)
         await interaction.response.edit_message(view=FeedDetailLayout(self.cog, interaction.guild, feed))
@@ -237,7 +247,8 @@ class _ToggleButton(discord.ui.Button):
 
     async def callback(self, interaction: discord.Interaction):
         new_enabled = not self.feed.get("enabled", True)
-        await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"enabled": new_enabled})
+        await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"enabled": new_enabled},
+                                   actor=interaction.user)
         feeds = await self.cog.get_guild_feeds(interaction.guild.id)
         feed = next((f for f in feeds if f["name"] == self.feed["name"]), self.feed)
         await interaction.response.edit_message(view=FeedDetailLayout(self.cog, interaction.guild, feed))
@@ -280,7 +291,8 @@ class _FeedChannelSelect(discord.ui.ChannelSelect):
             await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
             return
         new_channel_id = self.values[0].id
-        await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"channel_id": new_channel_id})
+        await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"channel_id": new_channel_id},
+                                   actor=interaction.user)
         feeds = await self.cog.get_guild_feeds(interaction.guild.id)
         feed = next((f for f in feeds if f["name"] == self.feed["name"]), self.feed)
         await interaction.response.edit_message(view=FeedDetailLayout(self.cog, interaction.guild, feed))
@@ -346,7 +358,7 @@ class _ConfirmRemoveButton(discord.ui.Button):
         if not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
             return
-        ok = await self.cog.remove_feed(interaction.guild.id, self.feed_name)
+        ok = await self.cog.remove_feed(interaction.guild.id, self.feed_name, actor=interaction.user)
         await interaction.response.edit_message(view=await build_feeds_dashboard(self.cog, interaction.guild.id))
         await interaction.followup.send(
             view=notice_view(f"🗑️ **Removed `{self.feed_name}`**" if ok else f"❌ **Failed to remove `{self.feed_name}`**", RED),
@@ -368,7 +380,7 @@ class _EditModal(discord.ui.Modal):
         super().__init__(title=f"Edit feed: {feed['name']}"[:45])
         self.cog = cog
         self.feed = feed
-        current_color = (feed.get("embed_template") or {}).get("color", 0x3498DB)
+        current_color = _feed_color(feed)
         self.name_field = discord.ui.TextInput(label="Feed Name", default=feed.get("name", ""), max_length=100, required=True)
         self.url_field = discord.ui.TextInput(label="Feed URL", default=feed.get("feed_url", ""), max_length=500,
                                              required=True, style=discord.TextStyle.paragraph)
@@ -409,7 +421,7 @@ class _EditModal(discord.ui.Modal):
             "embed_template": tpl,
         }
         old_name = self.feed.get("name")
-        ok = await self.cog.update_feed(interaction.guild.id, old_name, updates)
+        ok = await self.cog.update_feed(interaction.guild.id, old_name, updates, actor=interaction.user)
         if ok and old_name != self.name_field.value and interaction.guild.id in getattr(self.cog, "stats", {}):
             if old_name in self.cog.stats[interaction.guild.id]:
                 self.cog.stats[interaction.guild.id][self.name_field.value] = self.cog.stats[interaction.guild.id].pop(old_name)
@@ -535,7 +547,7 @@ class _AddCreateButton(discord.ui.Button):
             "embed_template": _build_embed_template(L.name, L.feed_url, L.color_hex),
         }
         await interaction.response.defer()
-        ok = await L.cog.add_feed(interaction.guild.id, new_feed)
+        ok = await L.cog.add_feed(interaction.guild.id, new_feed, actor=interaction.user)
         await interaction.edit_original_response(view=await build_feeds_dashboard(L.cog, interaction.guild.id))
         kind = "Bluesky feed" if _is_bluesky(L.feed_url) else "RSS feed"
         await interaction.followup.send(

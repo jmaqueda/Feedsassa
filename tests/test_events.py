@@ -1,0 +1,341 @@
+"""Web panel Log events (core.feed_events + the feed cog), without Discord or a database.
+
+Run: python tests/test_events.py /path/to/Tausendsassa
+"""
+import asyncio
+import logging
+import sys
+import types
+from pathlib import Path
+
+REPO = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(REPO))
+
+import asyncpg
+import discord
+
+from cogs.feeds import FeedCog
+from core import feed_events
+from core.feeds_config import FAILURE_THRESHOLD
+
+ok_count = 0
+
+
+def check(cond, msg):
+    global ok_count
+    if not cond:
+        raise AssertionError(msg)
+    ok_count += 1
+    print("  ok -", msg)
+
+
+class Events:
+    def __init__(self, fail=None):
+        self.rows, self.calls, self.fail = [], 0, fail
+
+    async def add(self, guild_id, level, kind, message, feed_id=None, feed_name=None, **who):
+        self.calls += 1
+        if self.fail:
+            exc = self.fail.pop(0) if isinstance(self.fail, list) else self.fail
+            if exc:
+                raise exc
+        self.rows.append(dict(guild_id=guild_id, level=level, kind=kind, message=message,
+                              feed_id=feed_id, feed_name=feed_name, **who))
+
+
+class Feeds:
+    def __init__(self, order):
+        self.order = order
+
+    async def delete_feed(self, feed_id):
+        self.order.append("delete")
+
+
+class Records(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+async def main():
+    log = logging.getLogger("test.events")
+    log.propagate = False
+    log.addHandler(logging.NullHandler())
+
+    print("delivery failures, then the feed is deleted")
+    order = []
+    events = Events()
+    orig_add = events.add
+
+    async def add_and_note(*a, **kw):
+        order.append("event:" + a[2])
+        await orig_add(*a, **kw)
+
+    events.add = add_and_note
+    db = types.SimpleNamespace(events=events, feeds=Feeds(order))
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db), stats={},
+                                 _feeds_cache={1: [{"name": "F"}]})
+    stub._evict_feed = types.MethodType(FeedCog._evict_feed, stub)
+    cfg = {"id": 9, "name": "F", "channel_id": 5}
+    reason = "channel 5 doesn't exist or the bot can't see it"
+    for _ in range(FAILURE_THRESHOLD):
+        await FeedCog._record_delivery_failure(stub, 1, cfg, reason)
+    kinds = [r["kind"] for r in events.rows]
+    check(kinds == ["delivery_failed"] * (FAILURE_THRESHOLD - 1) + ["feed_auto_deleted"],
+          "warnings for each failed poll, then feed_auto_deleted: %s" % kinds)
+    check("(1/%d)" % FAILURE_THRESHOLD in events.rows[0]["message"] and reason in events.rows[0]["message"],
+          "delivery_failed gives the count and the reason")
+    last = events.rows[-1]
+    check(last["level"] == "error" and reason in last["message"] and last["feed_id"] == 9
+          and last["source"] == "bot" and last["actor_id"] is None,
+          "feed_auto_deleted is an error from the bot, with the reason and the feed id")
+    check(order[-2:] == ["event:feed_auto_deleted", "delete"], "recorded before the feed row is deleted")
+
+    print("posting errors and failed crossposts")
+    events = Events()
+    db = types.SimpleNamespace(events=events)
+
+    async def _sess():
+        return None
+
+    async def _hook_boom(channel, name):
+        raise discord.HTTPException(types.SimpleNamespace(status=403, reason="Forbidden"),
+                                    "Missing Permissions")
+
+    stub = types.SimpleNamespace(log=log, media_downloader=None, bot=types.SimpleNamespace(db=db),
+                                 _get_session=_sess, _get_or_create_webhook=_hook_boom,
+                                 _entry_label=FeedCog._entry_label)
+    entry = {"title": "Big News", "url": "https://example.com/a", "entry_link": "https://example.com/a",
+             "guid": "g1", "description": "d", "is_update": False}
+    p, u = await FeedCog._post_cv2(stub, 1, {"id": 3, "name": "N", "cv2": True}, types.SimpleNamespace(id=42), [entry])
+    check((p, u) == (0, 0), "nothing posted")
+    check([r["kind"] for r in events.rows] == ["post_failed"], "post_failed recorded")
+    check('"Big News"' in events.rows[0]["message"] and "Missing Permissions" in events.rows[0]["message"]
+          and events.rows[0]["level"] == "error", "names the entry and the error: %s" % events.rows[0]["message"])
+
+    class Msg:
+        id = 77
+
+        async def publish(self):
+            raise discord.HTTPException(types.SimpleNamespace(status=403, reason="Forbidden"), "Not an announcement channel")
+
+    class Hook:
+        async def send(self, **kw):
+            return Msg()
+
+    async def _hook_ok(channel, name):
+        return Hook()
+
+    async def _video(*a, **kw):
+        return None
+
+    events = Events()
+    posted = []
+
+    async def mark(*a, **kw):
+        posted.append(a[1])
+
+    import core.feeds_rss as rss
+    orig_mark, rss.mark_entry_posted = rss.mark_entry_posted, mark
+    try:
+        stub = types.SimpleNamespace(log=log, media_downloader=None,
+                                     bot=types.SimpleNamespace(db=types.SimpleNamespace(events=events)),
+                                     _get_session=_sess, _get_or_create_webhook=_hook_ok,
+                                     _post_video_followup=_video, _entry_label=FeedCog._entry_label)
+        p, _ = await FeedCog._post_cv2(stub, 1, {"id": 3, "name": "N", "cv2": True, "crosspost": True},
+                                       types.SimpleNamespace(id=42), [dict(entry)])
+    finally:
+        rss.mark_entry_posted = orig_mark
+    check(p == 1 and posted == ["g1"], "the card still counts as posted")
+    check([r["kind"] for r in events.rows] == ["publish_failed"] and events.rows[0]["level"] == "warning",
+          "failed crosspost recorded as a warning")
+
+    print("admin changes via /feeds")
+    secret = "https://discord.com/api/webhooks/1/SECRETTOKEN"
+    old = {"name": "A", "feed_url": "https://a", "channel_id": 1, "webhook_url": secret,
+           "avatar_url": None, "crosspost": False,
+           "embed_template": {"cv2": True, "categories": ["Anime"], "color": 0x3498DB}}
+    upd = {"name": "B", "feed_url": "https://b", "channel_id": 2, "webhook_url": secret + "2",
+           "avatar_url": "https://img", "crosspost": True,
+           "embed_template": {"cv2": True, "color": 0xFF0000}}
+    names = {1: "channel 1", 2: "#feed-test"}
+    ch = feed_events.describe_feed_changes(old, upd, lambda cid: names[cid])
+    check(ch == ['renamed "A" → "B"', "URL → https://b", "channel → #feed-test (was channel 1)",
+                 "webhook URL changed", "avatar changed", "crosspost on",
+                 "categories Anime → all", "colour → #FF0000"], "every change described: %s" % ch)
+    check(not any("SECRET" in c for c in ch), "webhook tokens never shown")
+    rebuilt = {"name": "A", "feed_url": "https://a",
+               "embed_template": {"cv2": True, "categories": ["Anime"], "color": 0x3498DB,
+                                  "title": "{title}", "footer": {"text": "A"}}}
+    check(feed_events.describe_feed_changes(old, rebuilt) == [],
+          "the Edit modal rebuilding the template with the same values is no change")
+
+    class Feed(types.SimpleNamespace):
+        pass
+
+    feed = Feed(id=4, name="ANN", feed_url="https://ann", channel_id=1, webhook_url=None,
+                username=None, avatar_url=None, color=None, max_items=3, crosspost=False,
+                embed_template={"cv2": True}, enabled=True)
+
+    class FeedsRepo:
+        async def get_feed_by_name(self, guild_id, name):
+            return feed
+
+        async def update_feed(self, feed_id, **updates):
+            for k, v in updates.items():
+                setattr(feed, k, v)
+            return True
+
+        async def get_guild_feeds(self, guild_id, enabled_only=True):
+            # Like the real repository: disabled feeds only on request.
+            return [f for f in [feed] if f.enabled or not enabled_only]
+
+        async def create_feed(self, guild_id, data):
+            self.created = data
+            return Feed(id=11, name=data["name"], feed_url=data["feed_url"], channel_id=data["channel_id"],
+                        webhook_url=None, username=None, avatar_url=None, color=data.get("color"), max_items=3,
+                        crosspost=False, embed_template=data["embed_template"], enabled=True)
+
+        async def delete_feed_by_name(self, guild_id, name):
+            return True
+
+    events = Events()
+    bot = types.SimpleNamespace(db=types.SimpleNamespace(events=events, feeds=FeedsRepo()),
+                                get_channel=lambda cid: types.SimpleNamespace(name="feed-test") if cid == 2 else None)
+    stub = types.SimpleNamespace(log=log, bot=bot, _feeds_cache={1: [{"name": "ANN", "feed_url": "https://ann"}]},
+                                 stats={})
+    for meth in ("_feed_to_dict", "_record_feed_change", "_channel_label"):
+        setattr(stub, meth, types.MethodType(getattr(FeedCog, meth), stub))
+    admin = types.SimpleNamespace(id=557, display_name="yamisage", name="yami")
+
+    await FeedCog.update_feed(stub, 1, "ANN", {"enabled": False}, actor=admin)
+    r = events.rows[-1]
+    check(r["kind"] == "feed_disabled" and r["source"] == "discord" and r["actor_id"] == 557
+          and r["actor_name"] == "yamisage" and r["feed_id"] == 4, "disable recorded with who did it")
+    listed = await FeedCog.get_guild_feeds(stub, 1)
+    check([f["name"] for f in listed] == ["ANN"] and listed[0]["enabled"] is False,
+          "a disabled feed stays in the /feeds list, marked disabled (so it can be enabled again)")
+    n = len(events.rows)
+    await FeedCog.update_feed(stub, 1, "ANN", {"enabled": False}, actor=admin)
+    check(len(events.rows) == n, "no entry when nothing changes")
+    await FeedCog.update_feed(stub, 1, "ANN", {"embed_template": {"cv2": True, "categories": ["Anime"]}}, actor=admin)
+    check(events.rows[-1]["message"] == "Changed categories all → Anime.", "category change described")
+    await FeedCog.update_feed(stub, 1, "ANN", {"channel_id": 2}, actor=admin)
+    check(events.rows[-1]["message"] == "Changed channel → #feed-test (was channel 1).",
+          "channel change uses the channel name: %s" % events.rows[-1]["message"])
+    print("one colour, kept in sync")
+    await FeedCog.update_feed(stub, 1, "ANN", {"embed_template": {"cv2": True, "categories": ["Anime"],
+                                                                   "color": 0xD61921}}, actor=admin)
+    check(feed.color == 0xD61921, "the Edit modal's colour also goes to the color column (CV2 cards)")
+    check(events.rows[-1]["message"] == "Changed colour → #D61921.", "colour change logged once")
+    legacy = Feed(id=5, name="L", feed_url="u", channel_id=1, webhook_url=None, username=None, avatar_url=None,
+                  color=None, max_items=3, crosspost=False, embed_template={"color": 0x123456}, enabled=True)
+    check(FeedCog._feed_to_dict(stub, legacy)["color"] == 0x123456,
+          "a feed with only a template colour uses it (older /feeds writes)")
+    from core.feeds_dashboard import _feed_color
+    check(_feed_color({"color": None, "embed_template": {"color": 0x123456}}) == 0x123456
+          and _feed_color({"color": 0xABCDEF, "embed_template": {"color": 0x123456}}) == 0xABCDEF
+          and _feed_color({}) == 0x3498DB, "/feeds shows the column colour, else the template's, else blue")
+
+    await FeedCog.add_feed(stub, 1, {"name": "New", "feed_url": "https://new", "channel_id": 2,
+                                     "embed_template": {"categories": ["News"], "color": 0x00FF00}}, actor=admin)
+    check(bot.db.feeds.created["color"] == 0x00FF00, "a new feed's template colour is stored in the column too")
+    r = events.rows[-1]
+    check(r["kind"] == "feed_added" and r["feed_id"] == 11 and "#feed-test" in r["message"]
+          and "https://new" in r["message"] and "News" in r["message"], "add recorded: %s" % r["message"])
+    await FeedCog.remove_feed(stub, 1, "ANN", actor=admin)
+    r = events.rows[-1]
+    check(r["kind"] == "feed_deleted" and r["feed_name"] == "ANN" and r["feed_id"] is None
+          and "https://ann" in r["message"] and r["actor_name"] == "yamisage", "delete recorded with the name only")
+
+    print("an outage spanning a restart")
+    restarted = types.SimpleNamespace(
+        log=log, _feeds_cache={}, stats={},
+        bot=types.SimpleNamespace(guilds=[types.SimpleNamespace(id=1)], db=types.SimpleNamespace(
+            feeds=types.SimpleNamespace(get_guild_feeds=lambda gid, **kw: _feeds_of(gid)))))
+    restarted._feed_to_dict = types.MethodType(FeedCog._feed_to_dict, restarted)
+
+    async def _feeds_of(gid):
+        return [Feed(id=4, name="ANN", feed_url="https://ann", channel_id=1, webhook_url=None, username=None,
+                     avatar_url=None, color=None, max_items=3, crosspost=False, embed_template={},
+                     enabled=True, failure_count=5)]
+
+    await FeedCog._load_all_configs(restarted)
+    check(restarted.stats[1]["ANN"]["failures"] == 5,
+          "fetch failures continue from the database after a restart")
+
+    print("webhooks the bot creates")
+    events = Events()
+
+    class Hook:
+        _state = None
+
+        def __init__(self, gone=False):
+            self.gone = gone
+
+        async def fetch(self):
+            if self.gone:
+                raise discord.NotFound(types.SimpleNamespace(status=404, reason="Not Found"), "Unknown Webhook")
+
+    async def create_webhook(name, reason):
+        return Hook()
+
+    async def _noop(*a):
+        return None
+
+    channel = types.SimpleNamespace(id=2, name="feed-test", guild=types.SimpleNamespace(id=1),
+                                    create_webhook=create_webhook)
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=types.SimpleNamespace(events=events)),
+                                 _webhook_cache={}, _webhook_denied=set(),
+                                 _save_webhook=_noop, _delete_webhook_cache=_noop)
+    await FeedCog._get_or_create_webhook(stub, channel, "ANN")
+    check([r["kind"] for r in events.rows] == ["webhook_created"]
+          and "Created a webhook in #feed-test" in events.rows[0]["message"], "new webhook recorded")
+    await FeedCog._get_or_create_webhook(stub, channel, "ANN")
+    check(len(events.rows) == 1, "reusing the webhook records nothing")
+    stub._webhook_cache[2] = Hook(gone=True)
+    await FeedCog._get_or_create_webhook(stub, channel, "ANN")
+    check("was deleted" in events.rows[-1]["message"], "a deleted webhook being replaced is recorded")
+
+    print("recording never raises")
+    rec = Records()
+    feed_events.log.addHandler(rec)
+    feed_events.log.propagate = False
+    missing = asyncpg.exceptions.UndefinedTableError("relation \"bot_events\" does not exist")
+    db = types.SimpleNamespace(events=Events(fail=missing))
+    await feed_events.record(db, 1, "error", "post_failed", "x", {"id": 1, "name": "F"})
+    await feed_events.record(db, 1, "error", "post_failed", "y", {"id": 1, "name": "F"})
+    check(db.events.calls == 1, "missing table: tried once, then stops trying")
+    check(sum("002_bot_events.sql" in r.getMessage() for r in rec.records) == 1,
+          "one warning pointing at the migration")
+    feed_events._table_missing = False
+
+    fk = asyncpg.exceptions.ForeignKeyViolationError("feed gone")
+    db = types.SimpleNamespace(events=Events(fail=[fk, None]))
+    await feed_events.record(db, 1, "error", "feed_deleted", "gone", {"id": 9, "name": "F"})
+    check(db.events.calls == 2 and db.events.rows[0]["feed_id"] is None
+          and db.events.rows[0]["feed_name"] == "F", "feed deleted meanwhile: kept with its name only")
+
+    db = types.SimpleNamespace(events=Events(fail=RuntimeError("pool closed")))
+    await feed_events.record(db, 1, "error", "post_failed", "z")
+    check(True, "other errors are logged, not raised")
+    await feed_events.record(None, 1, "error", "post_failed", "z")
+    check(True, "no database: no-op")
+
+    db = types.SimpleNamespace(events=Events())
+    await feed_events.record(db, 1, "warning", "k", "m" * 900)
+    check(len(db.events.rows[0]["message"]) == 500 and db.events.rows[0]["message"].endswith("…"),
+          "long messages are cut to 500 characters")
+
+    check(feed_events.short_error(ValueError("bad\nsecond line")) == "ValueError: bad", "short_error: first line")
+    check(feed_events.short_error(TimeoutError()) == "TimeoutError", "short_error: no message")
+    check(FeedCog._entry_label({"entry_link": "https://x"}) == "https://x", "entry label falls back to the link")
+    check(len(FeedCog._entry_label({"title": "t" * 300})) == 120, "entry label is cut to 120")
+
+    print(f"\nALL PASSED ({ok_count} checks)")
+
+
+asyncio.run(main())

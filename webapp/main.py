@@ -18,8 +18,10 @@ Endpoints:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
+import datetime as dt  # module alias: routes use "timezone" as a name
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -33,7 +35,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
+# The bot's colour parser, copied into the webapp image (Dockerfile.webapp).
+from core.colors import ColorUtil, get_discord_embed_color
+
 load_dotenv()
+log = logging.getLogger("webapp")
 
 # ── Config ───────────────────────────────────────────────────────────────────
 DISCORD_CLIENT_ID     = os.getenv("DISCORD_CLIENT_ID", "")
@@ -138,37 +144,50 @@ def user_avatar_url(user_id: str, avatar_hash: Optional[str]) -> str:
     return f"https://cdn.discordapp.com/avatars/{user_id}/{avatar_hash}.{ext}"
 
 
-def _parse_hex_color(val: Optional[str]) -> Optional[int]:
-    """Convert '#a85a00' → 0xa85a00 (int). Returns None on empty/invalid input."""
-    if not val:
-        return None
-    try:
-        return int(val.lstrip("#"), 16)
-    except (ValueError, TypeError):
-        return None
+DEFAULT_FEED_COLOR = 0x3498DB  # the bot's default card colour
 
 
-def format_color_hex(val) -> Optional[str]:
-    """Convert 0xa85a00 (int) → '#a85a00'. Returns None for NULL/0."""
-    if not val:
-        return None
-    try:
-        return f"#{int(val):06X}"
-    except (ValueError, TypeError):
-        return None
-
-
-def feed_categories(feed: dict) -> list[str]:
-    """A feed's category filter as stored by the bot: embed_template["categories"],
-    a list (or a comma-separated string), original casing. [] = posts everything.
-    Mirrors core.feeds_dashboard._feed_categories, which the webapp can't import."""
+def _template_of(feed: dict) -> dict:
+    """A feed row's embed_template as a dict (asyncpg returns jsonb as text)."""
     tpl = feed.get("embed_template")
     if isinstance(tpl, str):
         try:
             tpl = json.loads(tpl)
         except ValueError:
             tpl = None
-    raw = tpl.get("categories") if isinstance(tpl, dict) else None
+    return tpl if isinstance(tpl, dict) else {}
+
+
+def feed_color(feed: dict) -> int:
+    """The colour CV2 cards use: the color column, else the template's colour
+    (older /feeds writes only set that), else the default. Same value /feeds
+    shows and edits (core.feeds_dashboard._feed_color)."""
+    color = feed.get("color")
+    if color is None:
+        color = _template_of(feed).get("color")
+    return DEFAULT_FEED_COLOR if color is None else int(color)
+
+
+def feed_color_hex(feed: dict) -> str:
+    return f"{feed_color(feed):06X}"
+
+
+def _parse_color(value: Optional[str]) -> Optional[int]:
+    """Same input as the /feeds Edit modal: a name (red, discordblue, ...),
+    'R, G, B' or hex with or without '#'. None if blank or invalid."""
+    return get_discord_embed_color(value) if value and value.strip() else None
+
+
+def _bad_color_text(value: Optional[str]) -> str:
+    return (f"Invalid colour “{(value or '').strip()[:50]}”: use a name like red or discordblue, "
+            f"R, G, B like 214, 25, 33, or hex like D61921. Nothing was saved.")
+
+
+def feed_categories(feed: dict) -> list[str]:
+    """A feed's category filter as stored by the bot: embed_template["categories"],
+    a list (or a comma-separated string), original casing. [] = posts everything.
+    Mirrors core.feeds_dashboard._feed_categories, which the webapp can't import."""
+    raw = _template_of(feed).get("categories")
     if not raw:
         return []
     if isinstance(raw, str):
@@ -183,9 +202,12 @@ def _parse_categories(value: Optional[str]) -> list[str]:
 
 # Register helpers as template globals
 templates.env.globals["feed_categories"] = feed_categories
+templates.env.globals["feed_color_hex"] = feed_color_hex
+# Colour names the bot accepts, so the panel's swatch can preview them.
+templates.env.globals["color_names_json"] = json.dumps(
+    {name: hex_ for name, (hex_, _rgb) in ColorUtil.COLOR_DICTIONARY.items()})
 templates.env.globals["guild_icon_url"] = guild_icon_url
 templates.env.globals["user_avatar_url"] = user_avatar_url
-templates.env.globals["format_color_hex"] = format_color_hex
 templates.env.globals["now"] = __import__("datetime").datetime.utcnow
 
 BOT_API_BASE = os.getenv("BOT_API_BASE", "http://tausendsassa-bot:8090")
@@ -381,6 +403,15 @@ async def dashboard(request: Request, guild_id: int):
         feedback_unread = await conn.fetchval(
             "SELECT COUNT(*) FROM feedback WHERE guild_id = $1 AND NOT read", guild_id,
         )
+        # Feed problems and recoveries the bot recorded for this guild (Log card).
+        try:
+            events = await conn.fetch(
+                "SELECT level, kind, feed_name, message, actor_name, source, created_at "
+                "FROM bot_events WHERE guild_id = $1 ORDER BY created_at DESC LIMIT 100",
+                guild_id,
+            )
+        except (asyncpg.exceptions.UndefinedTableError, asyncpg.exceptions.UndefinedColumnError):
+            events = None  # db/migrations/002_bot_events.sql not applied yet
 
     timezone = tz_row["timezone"] if tz_row else "Europe/Berlin"
     monitor_channel_id = str(monitor_row["channel_id"]) if monitor_row else None
@@ -390,6 +421,10 @@ async def dashboard(request: Request, guild_id: int):
 
     # ID set for stale-reference checking in dropdowns
     channel_id_set = {ch["id"] for ch in bot_channels}
+
+    day_ago = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+    log_problems_24h = sum(1 for e in events or ()
+                           if e["level"] != "info" and e["created_at"] and e["created_at"] > day_ago)
 
     return templates.TemplateResponse(request, "dashboard.html", {
         "user": user,
@@ -403,6 +438,8 @@ async def dashboard(request: Request, guild_id: int):
         "monitor_channel_id": monitor_channel_id,
         "feedback_rows": [dict(r) for r in feedback_rows],
         "feedback_unread": feedback_unread or 0,
+        "events": None if events is None else [dict(e) for e in events],
+        "log_problems_24h": log_problems_24h,
         "flash": flash,
     })
 
@@ -426,6 +463,65 @@ async def _require_guild_access(request: Request, guild_id: int):
     return user
 
 
+# ── Log card: admin actions (table bot_events, shared with the bot) ───────────
+
+async def _log_event(guild_id: int, kind: str, message: str, user: dict,
+                     feed_id: Optional[int] = None, feed_name: Optional[str] = None) -> None:
+    """Record an admin action from the panel in the guild's Log.
+
+    Runs after the change, on its own connection, so a missing table (migration
+    002 not applied) can never undo the change itself. Never raises."""
+    actor_id = str(user.get("id") or "")
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO bot_events (guild_id, feed_id, feed_name, level, kind, message,
+                                           actor_id, actor_name, source)
+                   VALUES ($1, $2, $3, 'info', $4, $5, $6, $7, 'panel')""",
+                guild_id, feed_id, feed_name, kind, message[:500],
+                int(actor_id) if actor_id.isdigit() else None,
+                (user.get("username") or "")[:100] or None,
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Couldn't record %s in the Log for guild %s: %r", kind, guild_id, exc)
+
+
+async def _channel_labels(guild_id: int) -> dict[str, str]:
+    """channel id -> '#name' from the bot API (empty if it's unreachable)."""
+    channels = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/channels") or []
+    return {str(ch["id"]): f"#{ch['name']}" for ch in channels}
+
+
+def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list[str]:
+    """What a panel save changes, mirroring core.feed_events.describe_feed_changes
+    (the webapp image doesn't include the bot code). Webhook URLs hold a token,
+    so only "changed"/"removed" is shown."""
+    def label(cid):
+        return labels.get(str(cid), f"channel {cid}")
+
+    changes = []
+    if new["name"] != old["name"]:
+        changes.append(f'renamed "{old["name"]}" → "{new["name"]}"')
+    if new["feed_url"] != old["feed_url"]:
+        changes.append(f"URL → {new['feed_url']}")
+    if new["channel_id"] != old["channel_id"]:
+        changes.append(f"channel → {label(new['channel_id'])} (was {label(old['channel_id'])})")
+    if new["webhook_url"] != old["webhook_url"]:
+        changes.append("webhook URL removed" if not new["webhook_url"] else "webhook URL changed")
+    if new["username"] != old["username"]:
+        changes.append(f"bot name → {new['username'] or 'feed name'}")
+    if new["avatar_url"] != old["avatar_url"]:
+        changes.append("avatar removed" if not new["avatar_url"] else "avatar changed")
+    if new["color"] is not None and new["color"] != feed_color(dict(old)):
+        changes.append(f"colour → #{new['color']:06X}")
+    if new.get("categories") is not None:
+        before = feed_categories(dict(old))
+        if new["categories"] != before:
+            changes.append(f"categories {', '.join(before) or 'all'} → "
+                           f"{', '.join(new['categories']) or 'all'}")
+    return changes
+
+
 # ── Feed CRUD routes ──────────────────────────────────────────────────────────
 
 @app.post("/guild/{guild_id}/feeds")
@@ -441,23 +537,34 @@ async def feed_create(
     color: Optional[str] = Form(None),
     categories: Optional[str] = Form(None),
 ):
-    await _require_guild_access(request, guild_id)
+    user = await _require_guild_access(request, guild_id)
+    color_value = _parse_color(color) if (color or "").strip() else DEFAULT_FEED_COLOR
+    if color_value is None:
+        request.session["flash"] = {"type": "error", "text": _bad_color_text(color)}
+        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
     # Same template /feeds gives a new feed: post as a Components V2 card.
     # Without it the bot falls back to a legacy embed from an empty template.
-    template: dict = {"cv2": True}
+    template: dict = {"cv2": True, "color": color_value}
     cats = _parse_categories(categories)
     if cats:
         template["categories"] = cats
     async with pool.acquire() as conn:
-        await conn.execute(
+        new_id = await conn.fetchval(
             """INSERT INTO feeds
                (guild_id, name, feed_url, channel_id, webhook_url, username, avatar_url,
                 color, embed_template, enabled, failure_count)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,true,0)""",
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,true,0)
+               RETURNING id""",
             guild_id, name, feed_url, int(channel_id),
             webhook_url or None, username or None, avatar_url or None,
-            _parse_hex_color(color), json.dumps(template),
+            color_value, json.dumps(template),
         )
+    labels = await _channel_labels(guild_id)
+    await _log_event(
+        guild_id, "feed_added",
+        f"Added the feed, posting to {labels.get(str(int(channel_id)), f'channel {channel_id}')}: "
+        f"{feed_url}" + (f" (only categories: {', '.join(cats)})" if cats else ""),
+        user, feed_id=new_id, feed_name=name)
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
@@ -474,52 +581,89 @@ async def feed_update(
     avatar_url: Optional[str] = Form(None),
     color: Optional[str] = Form(None),
 ):
-    await _require_guild_access(request, guild_id)
+    user = await _require_guild_access(request, guild_id)
     # Only the "categories" key of embed_template changes, inside the same
     # statement, so the rest of the template (cv2 flag, legacy embed fields)
     # stays as the bot left it. Read from the raw form: FastAPI turns a blank
     # optional field into None, but blank means "clear the filter" here, while
     # a form without the field (NULL param) leaves it alone.
     form = await request.form()
-    cats_json = (json.dumps(_parse_categories(form["categories"]))
-                 if "categories" in form else None)
+    cats = _parse_categories(form["categories"]) if "categories" in form else None
+    cats_json = None if cats is None else json.dumps(cats)
+    # Colour: same input as the /feeds Edit modal; blank keeps the current one.
+    color_value = _parse_color(color)
+    if (color or "").strip() and color_value is None:
+        request.session["flash"] = {"type": "error", "text": _bad_color_text(color)}
+        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+    new = {"name": name, "feed_url": feed_url, "channel_id": int(channel_id),
+           "webhook_url": webhook_url or None, "username": username or None,
+           "avatar_url": avatar_url or None, "color": color_value, "categories": cats}
     async with pool.acquire() as conn:
-        await conn.execute(
-            """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3, webhook_url=$4,
-               username=$5, avatar_url=$6, color=$7,
-               embed_template = CASE
-                   WHEN $10::jsonb IS NULL THEN embed_template
-                   WHEN $10::jsonb = '[]'::jsonb THEN embed_template - 'categories'
-                   ELSE COALESCE(embed_template, '{}'::jsonb)
-                        || jsonb_build_object('categories', $10::jsonb)
-               END
-               WHERE id=$8 AND guild_id=$9""",
-            name, feed_url, int(channel_id),
-            webhook_url or None, username or None, avatar_url or None,
-            _parse_hex_color(color),
-            feed_id, guild_id, cats_json,
-        )
+        old = await conn.fetchrow(
+            "SELECT name, feed_url, channel_id, webhook_url, username, avatar_url, color, "
+            "embed_template FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
+        async with conn.transaction():
+            await conn.execute(
+                """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3, webhook_url=$4,
+                   username=$5, avatar_url=$6, color=COALESCE($7, color),
+                   embed_template = CASE
+                       WHEN $10::jsonb IS NULL THEN embed_template
+                       WHEN $10::jsonb = '[]'::jsonb THEN embed_template - 'categories'
+                       ELSE COALESCE(embed_template, '{}'::jsonb)
+                            || jsonb_build_object('categories', $10::jsonb)
+                   END
+                   WHERE id=$8 AND guild_id=$9""",
+                name, feed_url, int(channel_id),
+                webhook_url or None, username or None, avatar_url or None,
+                color_value,
+                feed_id, guild_id, cats_json,
+            )
+            if color_value is not None:
+                # Keep the template's colour in step: /feeds reads it as a
+                # fallback and legacy (non-CV2) embeds use it.
+                await conn.execute(
+                    """UPDATE feeds SET embed_template = embed_template
+                           || jsonb_build_object('color', $1::int)
+                       WHERE id=$2 AND guild_id=$3 AND embed_template IS NOT NULL""",
+                    color_value, feed_id, guild_id,
+                )
+    if old:
+        changes = _describe_feed_changes(dict(old), new, await _channel_labels(guild_id))
+        if changes:
+            await _log_event(guild_id, "feed_updated", "Changed " + "; ".join(changes) + ".",
+                             user, feed_id=feed_id, feed_name=name)
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
 @app.post("/guild/{guild_id}/feeds/{feed_id}/delete")
 async def feed_delete(request: Request, guild_id: int, feed_id: int):
-    await _require_guild_access(request, guild_id)
+    user = await _require_guild_access(request, guild_id)
     async with pool.acquire() as conn:
-        await conn.execute(
-            "DELETE FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id
+        gone = await conn.fetchrow(
+            "DELETE FROM feeds WHERE id=$1 AND guild_id=$2 RETURNING name, feed_url",
+            feed_id, guild_id,
         )
+    if gone:  # the row is gone, so the event keeps the name only
+        await _log_event(guild_id, "feed_deleted", f"Deleted the feed ({gone['feed_url']}).",
+                         user, feed_name=gone["name"])
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
 @app.post("/guild/{guild_id}/feeds/{feed_id}/toggle")
 async def feed_toggle(request: Request, guild_id: int, feed_id: int):
-    await _require_guild_access(request, guild_id)
+    user = await _require_guild_access(request, guild_id)
     async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE feeds SET enabled = NOT enabled WHERE id=$1 AND guild_id=$2",
+        row = await conn.fetchrow(
+            "UPDATE feeds SET enabled = NOT enabled WHERE id=$1 AND guild_id=$2 "
+            "RETURNING name, enabled",
             feed_id, guild_id,
         )
+    if row:
+        await _log_event(
+            guild_id, "feed_enabled" if row["enabled"] else "feed_disabled",
+            "Enabled the feed." if row["enabled"] else
+            "Disabled the feed: it doesn't post until it's enabled again.",
+            user, feed_id=feed_id, feed_name=row["name"])
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
@@ -703,12 +847,25 @@ async def feedback_status_update(
     status: str = Form(...),
     admin_note: Optional[str] = Form(None),
 ):
-    await _require_guild_access(request, guild_id)
+    user = await _require_guild_access(request, guild_id)
     async with pool.acquire() as conn:
+        old = await conn.fetchrow(
+            "SELECT status, admin_note FROM feedback WHERE id=$1 AND guild_id=$2",
+            feedback_id, guild_id,
+        )
         await conn.execute(
             "UPDATE feedback SET status=$1, admin_note=$2, read=true WHERE id=$3 AND guild_id=$4",
             status, admin_note or None, feedback_id, guild_id,
         )
+    if old:
+        changes = []
+        if old["status"] != status:
+            changes.append(f"status {old['status'].replace('_', ' ')} → {status.replace('_', ' ')}")
+        if (old["admin_note"] or None) != (admin_note or None):
+            changes.append("note removed" if not admin_note else "note updated")
+        if changes:
+            await _log_event(guild_id, "feedback_updated",
+                             f"Feedback #{feedback_id}: " + "; ".join(changes) + ".", user)
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
@@ -720,7 +877,7 @@ async def feedback_dm_reply(
     message: str = Form(...),
 ):
     """Reply to a feedback sender via a bot DM."""
-    await _require_guild_access(request, guild_id)
+    user = await _require_guild_access(request, guild_id)
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT user_id, is_anonymous FROM feedback WHERE id=$1 AND guild_id=$2",
@@ -749,6 +906,9 @@ async def feedback_dm_reply(
                 feedback_id, guild_id,
             )
         request.session["flash"] = {"type": "success", "text": "DM sent to the feedback sender."}
+        # Who replied, not what: the text stays in the feedback thread.
+        await _log_event(guild_id, "feedback_replied",
+                         f"Replied by DM to feedback #{feedback_id}.", user)
     else:
         request.session["flash"] = {"type": "error", "text": f"DM failed: {result.get('error', 'unknown error')}"}
     return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)

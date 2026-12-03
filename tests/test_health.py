@@ -74,6 +74,20 @@ class Feeds:
         pass
 
 
+class Events:
+    """Stands in for db.events (the web panel Log)."""
+
+    def __init__(self):
+        self.rows = []
+
+    async def add(self, guild_id, level, kind, message, feed_id=None, feed_name=None, **who):
+        self.rows.append({"guild_id": guild_id, "level": level, "kind": kind,
+                          "message": message, "feed_id": feed_id, "feed_name": feed_name, **who})
+
+    def kinds(self):
+        return [r["kind"] for r in self.rows]
+
+
 class Records(logging.Handler):
     def __init__(self):
         super().__init__()
@@ -115,7 +129,7 @@ async def main():
         s.bind(("127.0.0.1", 0))
         dead_url = f"http://127.0.0.1:{s.getsockname()[1]}/feed"
 
-    db = types.SimpleNamespace(cache=Cache(), feeds=Feeds())
+    db = types.SimpleNamespace(cache=Cache(), feeds=Feeds(), events=Events())
     log = logging.getLogger("test.health")
     log.setLevel(logging.DEBUG)
     log.propagate = False
@@ -146,6 +160,11 @@ async def main():
     check("HTTP 404" in warned[0].getMessage(), "the warning names the reason")
     await poll()
     check(len(rec.at(logging.WARNING, "failed")) == 1, "no repeat warning on later failures")
+    ev = db.events.rows
+    check(db.events.kinds() == ["fetch_failing"], "one Log event for the outage: %s" % db.events.kinds())
+    check(ev[0]["level"] == "warning" and "HTTP 404" in ev[0]["message"]
+          and ev[0]["feed_id"] == 7 and ev[0]["feed_name"] == "T" and ev[0]["guild_id"] == 1,
+          "the Log event names the reason, feed and guild")
 
     print("recovery")
     state["mode"] = "ok"
@@ -153,6 +172,8 @@ async def main():
     check(st["failures"] == 0 and st["last_success"] is not None, "a fresh parse resets the count")
     check(db.feeds.resets == 1, "failure_count reset in the database")
     check(len(rec.at(logging.INFO, "fetching again")) == 1, "recovery logged once")
+    check(db.events.kinds() == ["fetch_failing", "fetch_recovered"]
+          and db.events.rows[-1]["level"] == "info", "recovery recorded in the Log")
     check(url not in rss.last_fetch_error, "reason cleared on success")
 
     print("304 Not Modified")

@@ -190,6 +190,27 @@ CREATE TABLE IF NOT EXISTS feedback_messages (
 CREATE INDEX IF NOT EXISTS idx_feedback_messages_thread ON feedback_messages(feedback_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_feedback_messages_user ON feedback_messages(user_id, created_at);
 
+-- Per-guild events for the web panel's Log card: feed problems the bot hits
+-- (fetch and delivery failures, posting errors, auto-deleted feeds,
+-- recoveries) and what admins change (feeds added, edited, toggled, deleted;
+-- feedback handled), from /feeds or the panel. Pruned after 30 days. Keep in
+-- sync with db/migrations/002_bot_events.sql.
+CREATE TABLE IF NOT EXISTS bot_events (
+    id          BIGSERIAL PRIMARY KEY,
+    guild_id    BIGINT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+    feed_id     INTEGER REFERENCES feeds(id) ON DELETE SET NULL,
+    feed_name   VARCHAR(255),                   -- kept after the feed is deleted
+    level       VARCHAR(8) NOT NULL,            -- info | warning | error
+    kind        VARCHAR(32) NOT NULL,           -- fetch_failing, feed_updated, ...
+    message     TEXT NOT NULL,
+    actor_id    BIGINT,                         -- Discord user who made the change
+    actor_name  VARCHAR(100),
+    source      VARCHAR(16) NOT NULL DEFAULT 'bot',  -- bot | discord | panel
+    created_at  TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bot_events_guild ON bot_events(guild_id, created_at DESC);
+COMMENT ON TABLE bot_events IS 'Per-guild feed problems and admin changes shown in the web panel Log';
+
 -- Analytics: page views and interactions, low-cardinality daily rollup
 CREATE TABLE IF NOT EXISTS analytics (
     id              BIGSERIAL PRIMARY KEY,
