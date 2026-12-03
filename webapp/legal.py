@@ -26,8 +26,8 @@ operator named in Section 10, not by the authors of that software.
 
 ### Data Provided by Server Admins
 - **Feed Settings**: Feed URLs, target channels, category filters, colours,
-  names, avatars and webhook URLs.
-- **Server Settings**: Timezone and feed monitor channel.
+  names and avatars.
+- **Server Settings**: The channel for feed alerts, if an admin sets one.
 
 ### Feedback
 - **Feedback Submissions**: Message, subject and anonymity choice sent with
@@ -41,7 +41,7 @@ operator named in Section 10, not by the authors of that software.
 
 ### Activity Log
 - The Web Panel's Log lists, per server, feed problems the Bot encountered
-  (failed fetches or posts, removed feeds) and changes admins made to feeds and
+  (failed fetches or posts, feeds turned off) and changes admins made to feeds and
   feedback, with the admin's Discord user ID and display name.
 
 ### OAuth2 Data (Web Panel)

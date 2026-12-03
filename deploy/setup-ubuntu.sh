@@ -212,7 +212,6 @@ write_env() {  # sets NEW_ENV=1 when it creates .env
 # Discord bot
 DISCORD_TOKEN=${discord_token}
 BOT_OWNER_ID=${owner_id}
-AUTHORIZED_USERS=${owner_id}
 LOG_LEVEL=INFO
 
 # Database (generated)

@@ -117,18 +117,6 @@
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="text-xs text-muted">Webhook URL</label>
-                <input name="webhook_url" value="{{ feed.webhook_url or '' }}"
-                       class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
-              </div>
-              <div>
-                <label class="text-xs text-muted">Bot username</label>
-                <input name="username" value="{{ feed.username or '' }}"
-                       class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              <div>
                 <label class="text-xs text-muted">Avatar URL</label>
                 <input name="avatar_url" value="{{ feed.avatar_url or '' }}"
                        class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
@@ -218,18 +206,6 @@
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="text-xs text-muted">Webhook URL</label>
-              <input name="webhook_url" placeholder="https://discord.com/api/webhooks/..."
-                     class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
-            </div>
-            <div>
-              <label class="text-xs text-muted">Bot username</label>
-              <input name="username" placeholder="Custom bot name"
-                     class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div>
               <label class="text-xs text-muted">Avatar URL</label>
               <input name="avatar_url" placeholder="https://..."
                      class="w-full mt-0.5 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
@@ -287,6 +263,34 @@
           <span class="text-xs text-muted">{{ fb.created_at.strftime('%m-%d %H:%M') if fb.created_at else '' }}</span>
         </div>
         <p class="text-sm text-text mb-2">{{ fb.message[:300] }}{% if fb.message|length > 300 %}...{% endif %}</p>
+        {% set thread = feedback_threads.get(fb.id) %}
+        {% if thread %}
+        {# DM replies: the admin's (sent from here) and the user's answers. #}
+        <div class="mb-2 space-y-1.5 border-l-2 border-border pl-2">
+          {% for m in thread %}
+          <div class="text-xs">
+            <div class="flex items-center gap-1.5">
+              <span class="font-semibold {% if m.direction == 'out' %}text-discord{% else %}text-white{% endif %}">
+                {{ 'Admin reply' if m.direction == 'out' else 'User' }}
+              </span>
+              <span class="text-muted">{{ m.created_at.strftime('%m-%d %H:%M') if m.created_at else '' }}</span>
+              {% if m.direction == 'in' and not m.read %}<span class="badge-on px-1 rounded">new</span>{% endif %}
+            </div>
+            {% if m.content %}
+            <p class="text-text whitespace-pre-wrap break-words">{{ m.content[:1000] }}{% if m.content|length > 1000 %}...{% endif %}</p>
+            {% endif %}
+            {% if m.image_shown %}
+            <a href="/guild/{{ guild_id }}/feedback/messages/{{ m.id }}/image" target="_blank" rel="noopener noreferrer">
+              <img src="/guild/{{ guild_id }}/feedback/messages/{{ m.id }}/image" alt="Image sent by the user"
+                   loading="lazy" class="mt-1 max-h-40 max-w-full rounded border border-border" />
+            </a>
+            {% elif m.has_image %}
+            <p class="text-muted italic">An image the panel doesn't show ({{ m.image_mime or 'unknown type' }}).</p>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
         <form action="/guild/{{ guild_id }}/feedback/{{ fb.id }}/status" method="post" class="flex items-center gap-2">
           <select name="status" class="text-xs px-2 py-1 rounded bg-bg border border-border text-white focus:outline-none focus:border-discord">
             {% for s in ['new', 'important', 'in_progress', 'archived'] %}
@@ -321,8 +325,8 @@
 
   {# ── Log ── #}
   {# This server's events (table bot_events): feed problems the bot hit (fetch
-     outages and recoveries, failed deliveries, posting errors, auto-deleted
-     feeds, new webhooks) and admin changes from /feeds or this panel. #}
+     outages and recoveries, failed deliveries, posting errors, feeds turned
+     off, new webhooks) and admin changes from /feeds or this panel. #}
   <div class="card p-5 flex flex-col" id="log">
     <div class="flex items-center justify-between gap-2 mb-4">
       <h2 class="font-semibold text-white flex items-center gap-2">
@@ -379,58 +383,45 @@
     </div>
     {% else %}
     <p class="text-sm text-muted text-center py-4">
-      Nothing yet. Feed problems (failed fetches or posts, deleted feeds) and changes
+      Nothing yet. Feed problems (failed fetches or posts, feeds turned off) and changes
       admins make to feeds show up here.
     </p>
     {% endif %}
   </div>
 
   {# ── Server Settings ── #}
-  <div class="card p-5">
+  <div class="card p-5" id="settings">
     <div class="flex items-center justify-between mb-4">
       <h2 class="font-semibold text-white flex items-center gap-2">
         <span class="text-lg">⚙️</span> Server Settings
       </h2>
     </div>
-    <form action="/guild/{{ guild_id }}/timezone" method="post" class="space-y-3">
+    <form action="/guild/{{ guild_id }}/monitor-channel" method="post" class="space-y-3">
       <div>
-        <label class="text-xs text-muted">Timezone</label>
-        <select name="timezone"
-                class="w-full mt-0.5 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord">
-          {% for tz in timezones %}
-          <option value="{{ tz }}" {% if timezone == tz %}selected{% endif %}>{{ tz }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="text-xs text-muted">Feed monitor channel</label>
+        <label class="text-xs text-muted" for="monitor-channel">Feed alerts channel</label>
         {% if bot_channels %}
-        <select name="channel_id"
+        <select id="monitor-channel" name="channel_id"
                 class="w-full mt-0.5 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord">
-          <option value="">-- None --</option>
+          <option value="">-- None (alerts off) --</option>
           {% for ch in bot_channels %}
           <option value="{{ ch.id }}" {% if monitor_channel_id == ch.id %}selected{% endif %}>
             #{{ ch.name }}{% if ch.category %} ({{ ch.category }}){% endif %}
           </option>
           {% endfor %}
           {% if monitor_channel_id and monitor_channel_id not in channel_id_set %}
-          <option value="{{ monitor_channel_id }}" disabled>ID: {{ monitor_channel_id }} (deleted)</option>
+          <option value="{{ monitor_channel_id }}" selected disabled>ID: {{ monitor_channel_id }} (deleted)</option>
           {% endif %}
         </select>
         {% else %}
-        <input name="channel_id" value="{{ monitor_channel_id or '' }}" placeholder="Channel ID"
+        <input id="monitor-channel" name="channel_id" value="{{ monitor_channel_id or '' }}" placeholder="Channel ID"
                class="w-full mt-0.5 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord" />
         {% endif %}
+        <p class="text-xs text-muted mt-1">The bot posts a short notice here when a feed can't be fetched
+          3 polls in a row, fetches again, or is turned off after failed deliveries. Everything is also in the Log.</p>
       </div>
       <button type="submit"
-              class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors"
-              formaction="/guild/{{ guild_id }}/timezone">
-        Save timezone
-      </button>
-      <button type="submit"
-              class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors ml-2"
-              formaction="/guild/{{ guild_id }}/monitor-channel">
-        Save monitor channel
+              class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors">
+        Save
       </button>
     </form>
   </div>

@@ -24,7 +24,7 @@ import logging
 import os
 import secrets
 import socket
-import datetime as dt  # module alias: routes use "timezone" as a name
+import datetime as dt
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -381,14 +381,11 @@ async def dashboard(request: Request, guild_id: int):
         if not guild:
             raise HTTPException(status_code=404, detail="Guild not found")
 
+        # Not webhook_url: it holds a token and the bot doesn't use it.
         feeds = await conn.fetch(
-            "SELECT id, name, feed_url, channel_id, webhook_url, username, "
+            "SELECT id, name, feed_url, channel_id, "
             "avatar_url, color, enabled, failure_count, embed_template "
             "FROM feeds WHERE guild_id = $1 ORDER BY name",
-            guild_id,
-        )
-        tz_row = await conn.fetchrow(
-            "SELECT timezone FROM guild_timezones WHERE guild_id = $1",
             guild_id,
         )
         monitor_row = await conn.fetchrow(
@@ -406,6 +403,14 @@ async def dashboard(request: Request, guild_id: int):
         feedback_unread = await conn.fetchval(
             "SELECT COUNT(*) FROM feedback WHERE guild_id = $1 AND NOT read", guild_id,
         )
+        # DM replies both ways (admin replies sent from here, the user's answers),
+        # shown under each feedback. Images are fetched separately.
+        thread_rows = await conn.fetch(
+            "SELECT id, feedback_id, direction, content, image_size IS NOT NULL AS has_image, "
+            "image_mime, read, created_at FROM feedback_messages "
+            "WHERE guild_id = $1 AND feedback_id = ANY($2::bigint[]) ORDER BY created_at, id",
+            guild_id, [r["id"] for r in feedback_rows],
+        )
         # Feed problems and recoveries the bot recorded for this guild (Log card).
         try:
             events = await conn.fetch(
@@ -416,8 +421,12 @@ async def dashboard(request: Request, guild_id: int):
         except (asyncpg.exceptions.UndefinedTableError, asyncpg.exceptions.UndefinedColumnError):
             events = None  # db/migrations/002_bot_events.sql not applied yet
 
-    timezone = tz_row["timezone"] if tz_row else "Europe/Berlin"
     monitor_channel_id = str(monitor_row["channel_id"]) if monitor_row else None
+    feedback_threads: dict[int, list] = {}
+    for m in thread_rows:
+        msg = dict(m)
+        msg["image_shown"] = m["has_image"] and _safe_image_type(m["image_mime"]) is not None
+        feedback_threads.setdefault(m["feedback_id"], []).append(msg)
 
     # Fetch Discord-side data from bot API (drops gracefully if bot unreachable)
     bot_channels = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/channels") or []
@@ -436,10 +445,9 @@ async def dashboard(request: Request, guild_id: int):
         "feeds": [dict(f) for f in feeds],
         "bot_channels": bot_channels,
         "channel_id_set": channel_id_set,
-        "timezone": timezone,
-        "timezones": COMMON_TIMEZONES,
         "monitor_channel_id": monitor_channel_id,
         "feedback_rows": [dict(r) for r in feedback_rows],
+        "feedback_threads": feedback_threads,
         "feedback_unread": feedback_unread or 0,
         "events": None if events is None else [dict(e) for e in events],
         "log_problems_24h": log_problems_24h,
@@ -530,7 +538,7 @@ def _checked_channel(channel_id: str, channels: Optional[list]) -> tuple[Optiona
     try:
         cid = int(str(channel_id).strip())
     except ValueError:
-        return None, "Pick a channel for the feed. Nothing was saved."
+        return None, "Pick a channel. Nothing was saved."
     if channels is None:
         return None, "Couldn't reach the bot to check the channel. Nothing was saved; try again in a moment."
     if str(cid) not in {str(ch["id"]) for ch in channels}:
@@ -558,8 +566,7 @@ def _new_feed_template(name: str, feed_url: str, color: int) -> dict:
 
 def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list[str]:
     """What a panel save changes, mirroring core.feed_events.describe_feed_changes
-    (the webapp image doesn't include the bot code). Webhook URLs hold a token,
-    so only "changed"/"removed" is shown."""
+    (the webapp image doesn't include the bot code)."""
     def label(cid):
         return labels.get(str(cid), f"channel {cid}")
 
@@ -570,10 +577,6 @@ def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list
         changes.append(f"URL → {new['feed_url']}")
     if new["channel_id"] != old["channel_id"]:
         changes.append(f"channel → {label(new['channel_id'])} (was {label(old['channel_id'])})")
-    if new["webhook_url"] != old["webhook_url"]:
-        changes.append("webhook URL removed" if not new["webhook_url"] else "webhook URL changed")
-    if new["username"] != old["username"]:
-        changes.append(f"bot name → {new['username'] or 'feed name'}")
     if new["avatar_url"] != old["avatar_url"]:
         changes.append("avatar removed" if not new["avatar_url"] else "avatar changed")
     if new["color"] is not None and new["color"] != feed_color(dict(old)):
@@ -595,8 +598,6 @@ async def feed_create(
     name: str = Form(...),
     feed_url: str = Form(...),
     channel_id: str = Form(...),
-    webhook_url: Optional[str] = Form(None),
-    username: Optional[str] = Form(None),
     avatar_url: Optional[str] = Form(None),
     color: Optional[str] = Form(None),
     categories: Optional[str] = Form(None),
@@ -620,12 +621,11 @@ async def feed_create(
     async with pool.acquire() as conn:
         new_id = await conn.fetchval(
             """INSERT INTO feeds
-               (guild_id, name, feed_url, channel_id, webhook_url, username, avatar_url,
+               (guild_id, name, feed_url, channel_id, avatar_url,
                 color, embed_template, enabled, failure_count)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,true,0)
+               VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,true,0)
                RETURNING id""",
-            guild_id, name, feed_url, channel,
-            webhook_url or None, username or None, avatar_url or None,
+            guild_id, name, feed_url, channel, avatar_url or None,
             color_value, json.dumps(template),
         )
     labels = _channel_labels(channels)
@@ -645,8 +645,6 @@ async def feed_update(
     name: str = Form(...),
     feed_url: str = Form(...),
     channel_id: str = Form(...),
-    webhook_url: Optional[str] = Form(None),
-    username: Optional[str] = Form(None),
     avatar_url: Optional[str] = Form(None),
     color: Optional[str] = Form(None),
 ):
@@ -666,7 +664,7 @@ async def feed_update(
         return RedirectResponse(f"/guild/{guild_id}", status_code=303)
     async with pool.acquire() as conn:
         old = await conn.fetchrow(
-            "SELECT name, feed_url, channel_id, webhook_url, username, avatar_url, color, "
+            "SELECT name, feed_url, channel_id, avatar_url, color, "
             "embed_template FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
     if not old:
         raise HTTPException(status_code=404, detail="Feed not found")
@@ -679,22 +677,20 @@ async def feed_update(
             request.session["flash"] = {"type": "error", "text": problem}
             return RedirectResponse(f"/guild/{guild_id}", status_code=303)
     new = {"name": name, "feed_url": feed_url, "channel_id": channel,
-           "webhook_url": webhook_url or None, "username": username or None,
            "avatar_url": avatar_url or None, "color": color_value, "categories": cats}
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute(
-                """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3, webhook_url=$4,
-                   username=$5, avatar_url=$6, color=COALESCE($7, color),
+                """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3,
+                   avatar_url=$4, color=COALESCE($5, color),
                    embed_template = CASE
-                       WHEN $10::jsonb IS NULL THEN embed_template
-                       WHEN $10::jsonb = '[]'::jsonb THEN embed_template - 'categories'
+                       WHEN $8::jsonb IS NULL THEN embed_template
+                       WHEN $8::jsonb = '[]'::jsonb THEN embed_template - 'categories'
                        ELSE COALESCE(embed_template, '{}'::jsonb)
-                            || jsonb_build_object('categories', $10::jsonb)
+                            || jsonb_build_object('categories', $8::jsonb)
                    END
-                   WHERE id=$8 AND guild_id=$9""",
-                name, feed_url, channel,
-                webhook_url or None, username or None, avatar_url or None,
+                   WHERE id=$6 AND guild_id=$7""",
+                name, feed_url, channel, avatar_url or None,
                 color_value,
                 feed_id, guild_id, cats_json,
             )
@@ -893,41 +889,9 @@ async def terms_page(request: Request):
     })
 
 
-# ── Guild timezone ──────────────────────────────────────────────────────────
-
-COMMON_TIMEZONES = [
-    "Europe/Berlin", "Europe/London", "Europe/Paris", "Europe/Madrid",
-    "Europe/Rome", "Europe/Warsaw", "Europe/Amsterdam", "Europe/Brussels",
-    "Europe/Vienna", "Europe/Stockholm", "Europe/Zurich", "Europe/Moscow",
-    "Europe/Kiev", "Europe/Istanbul",
-    "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
-    "America/Toronto", "America/Vancouver", "America/Mexico_City",
-    "America/Sao_Paulo", "America/Buenos_Aires",
-    "Asia/Tokyo", "Asia/Seoul", "Asia/Shanghai", "Asia/Hong_Kong",
-    "Asia/Singapore", "Asia/Kolkata", "Asia/Dubai", "Asia/Jerusalem",
-    "Australia/Sydney", "Australia/Melbourne",
-    "Pacific/Auckland", "Africa/Cairo", "Africa/Johannesburg",
-    "UTC",
-]
-
-@app.post("/guild/{guild_id}/timezone")
-async def timezone_update(
-    request: Request,
-    guild_id: int,
-    timezone: str = Form(...),
-):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO guild_timezones (guild_id, timezone)
-               VALUES ($1, $2)
-               ON CONFLICT (guild_id) DO UPDATE SET timezone=$2""",
-            guild_id, timezone,
-        )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
 # ── Feed monitor channel ────────────────────────────────────────────────────
+# The bot posts a one-line notice there when a feed keeps failing, recovers,
+# or is turned off after failed deliveries (cogs/feeds.py _notify_monitor).
 
 @app.post("/guild/{guild_id}/monitor-channel")
 async def monitor_channel_update(
@@ -935,20 +899,34 @@ async def monitor_channel_update(
     guild_id: int,
     channel_id: Optional[str] = Form(None),
 ):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        if channel_id:
+    user = await _require_guild_access(request, guild_id)
+    if (channel_id or "").strip():
+        channels = await _guild_channels(guild_id)
+        channel, problem = _checked_channel(channel_id, channels)
+        if problem:
+            request.session["flash"] = {"type": "error", "text": problem}
+            return RedirectResponse(f"/guild/{guild_id}#settings", status_code=303)
+        async with pool.acquire() as conn:
+            old = await conn.fetchval(
+                "SELECT channel_id FROM feed_monitor_channels WHERE guild_id=$1", guild_id)
             await conn.execute(
                 """INSERT INTO feed_monitor_channels (guild_id, channel_id)
                    VALUES ($1, $2)
                    ON CONFLICT (guild_id) DO UPDATE SET channel_id=$2""",
-                guild_id, int(channel_id),
+                guild_id, channel,
             )
-        else:
-            await conn.execute(
-                "DELETE FROM feed_monitor_channels WHERE guild_id=$1", guild_id,
-            )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+        if old != channel:
+            label = _channel_labels(channels).get(str(channel), f"channel {channel}")
+            await _log_event(guild_id, "settings_updated",
+                             f"Feed alerts now go to {label}.", user)
+    else:
+        async with pool.acquire() as conn:
+            gone = await conn.fetchval(
+                "DELETE FROM feed_monitor_channels WHERE guild_id=$1 RETURNING channel_id", guild_id)
+        if gone:
+            await _log_event(guild_id, "settings_updated",
+                             "Turned feed alerts off (no monitor channel).", user)
+    return RedirectResponse(f"/guild/{guild_id}#settings", status_code=303)
 
 
 # ── Feedback management ─────────────────────────────────────────────────────
@@ -971,6 +949,7 @@ async def feedback_status_update(
             "UPDATE feedback SET status=$1, admin_note=$2, read=true WHERE id=$3 AND guild_id=$4",
             status, admin_note or None, feedback_id, guild_id,
         )
+        await _mark_thread_read(conn, guild_id, feedback_id)
     if old:
         changes = []
         if old["status"] != status:
@@ -1019,6 +998,7 @@ async def feedback_dm_reply(
                 "UPDATE feedback SET read=true WHERE id=$1 AND guild_id=$2",
                 feedback_id, guild_id,
             )
+            await _mark_thread_read(conn, guild_id, feedback_id)
         request.session["flash"] = {"type": "success", "text": "DM sent to the feedback sender."}
         # Who replied, not what: the text stays in the feedback thread.
         await _log_event(guild_id, "feedback_replied",
@@ -1026,3 +1006,43 @@ async def feedback_dm_reply(
     else:
         request.session["flash"] = {"type": "error", "text": f"DM failed: {result.get('error', 'unknown error')}"}
     return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)
+
+
+async def _mark_thread_read(conn, guild_id: int, feedback_id: int) -> None:
+    """An admin acted on this feedback: its user's DM answers count as read."""
+    await conn.execute(
+        "UPDATE feedback_messages SET read=true "
+        "WHERE feedback_id=$1 AND guild_id=$2 AND direction='in' AND NOT read",
+        feedback_id, guild_id,
+    )
+
+
+# Images users send with DM replies: only common raster types are served (an
+# SVG or HTML "image" could run script on the panel's origin).
+SAFE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+def _safe_image_type(mime: Optional[str]) -> Optional[str]:
+    """The stored type without parameters, if the panel may serve it."""
+    mime = (mime or "").split(";")[0].strip().lower()
+    return mime if mime in SAFE_IMAGE_TYPES else None
+
+
+@app.get("/guild/{guild_id}/feedback/messages/{message_id}/image")
+async def feedback_message_image(request: Request, guild_id: int, message_id: int):
+    """An image from a user's DM answer, for the feedback thread."""
+    await _require_guild_access(request, guild_id)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT image, image_mime FROM feedback_messages "
+            "WHERE id=$1 AND guild_id=$2 AND image IS NOT NULL",
+            message_id, guild_id,
+        )
+    mime = _safe_image_type(row["image_mime"]) if row else None
+    if mime is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return Response(bytes(row["image"]), media_type=mime, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Cache-Control": "private, max-age=3600",
+    })

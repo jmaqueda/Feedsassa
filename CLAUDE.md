@@ -67,8 +67,18 @@ from the clone as root.
 - **Health**: a fetch that returns nothing (HTTP error, unparseable body,
   network error) counts as a failed poll; the reason is in
   `feeds_rss.last_fetch_error`. In-memory failure counts start from
-  `feeds.failure_count`. Fetch failures never delete a feed; 3 consecutive
-  *delivery* failures (channel gone, no Manage Webhooks, nothing posted) do.
+  `feeds.failure_count`. Fetch failures never turn a feed off; 3 consecutive
+  *delivery* failures (channel gone, no Manage Webhooks, nothing posted) set
+  `enabled = false` (`FeedCog._record_delivery_failure`). The bot deletes
+  feeds itself only when it leaves a server (`on_guild_remove`).
+- **Feed alerts**: `FeedCog._notify_monitor` posts to the server's
+  `feed_monitor_channels` row when a feed starts failing, recovers or is turned
+  off; same server only, no mentions, never raises. Set in the panel's
+  Server Settings card.
+- **Webhook URLs never reach the panel** (they hold a token): the dashboard
+  query doesn't select them and the forms have no webhook or bot-name field.
+  The `/feeds` preview posts through the feed's own channel webhook and first
+  removes old `Preview-*` webhooks the bot made.
 - **No privileged intents**: `discord.Intents.default()`. DM content still
   arrives. User lookups in the API fall back to `fetch_user()`.
 - **A feed posts only inside its own server**: `bot.get_channel()` searches
@@ -92,10 +102,11 @@ One table, written by the bot (`core/feed_events.record`) and the panel
 (`webapp.main._log_event`); each row has guild, feed (id + name), level
 (info/warning/error), kind, message, actor (id, name) and source
 (bot/discord/panel). Kinds: `fetch_failing`, `fetch_recovered`,
-`delivery_failed`, `feed_auto_deleted`, `post_failed`, `read_failed`,
+`delivery_failed`, `feed_auto_disabled`, `post_failed`, `read_failed`,
 `publish_failed`, `video_failed`, `webhook_created`, `feed_added`,
 `feed_updated`, `feed_enabled`, `feed_disabled`, `feed_deleted`,
-`feedback_updated`, `feedback_replied`.
+`feedback_updated`, `feedback_replied`, `settings_updated`. Older rows may
+have `feed_auto_deleted` (before feeds were turned off instead).
 
 - Recording never raises; without the table the bot warns once and stops.
 - Panel entries are written after the change on their own connection.
@@ -107,7 +118,8 @@ One table, written by the bot (`core/feed_events.record`) and the panel
 ## Feed posting
 
 Card layout: `## [title](url)`, byline with a dynamic timestamp, description
-(≤800 chars, boilerplate stripped), MediaGallery, then Open + Feedback buttons.
+(cut to 500 chars in `feeds_rss._create_embed`, boilerplate stripped),
+MediaGallery, then Open + Feedback buttons.
 Posted through a per-channel webhook with the feed's name and avatar; falls back
 to the bot user if webhooks are denied.
 
@@ -129,6 +141,14 @@ to the bot user if webhooks are denied.
 - **RedGifs** handling exists but is gated to the upstream developer's guild and
   needs ffmpeg, which the image no longer installs; inactive in this fork.
 
+## Feedback in the panel
+
+Each feedback card lists its DM thread (`feedback_messages`): text, time and
+images. Images are served by `/guild/{id}/feedback/messages/{mid}/image` only
+for PNG, JPEG, GIF and WebP, scoped to the server, with `nosniff` and a
+sandbox CSP. A user's DM marks the feedback unread; a status change or reply
+in the panel marks the thread's incoming messages read.
+
 ## Configuration
 
 See `.env.example`. Required: `DISCORD_TOKEN`, `DB_PASSWORD`, `BOT_OWNER_ID`;
@@ -140,6 +160,8 @@ the bot runs. `LOG_LEVEL=DEBUG` turns on debug logs for the bot's own loggers
 `WEBAPP_PORT` (default 8081) is the panel's port on `127.0.0.1`;
 `COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
 container (route the hostname to `http://webapp:8081`).
+`RSS_MAX_POST_AGE_SECONDS` (default 86400, at least 60) skips new entries older
+than that; `RSS_MAX_RETRIES` and `RSS_BASE_RETRY_DELAY` feed only unused code.
 
 `.env` is git-ignored and must never be committed.
 
@@ -152,7 +174,9 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 
 `test_ann.py` (category filter, ANN images, /feeds modals), `test_cr.py`
 (placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting),
-`test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours).
+`test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
+auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
+`test_security.py` (server boundaries, startup checks).
 Panel routes can be exercised with Starlette's TestClient and a session cookie
 signed with `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)`; use a throwaway
 database for anything that writes.
@@ -163,8 +187,6 @@ database for anything that writes.
   cookie, so galleries need `cookies.txt`.
 - Feeds feedparser flags as malformed ("bozo"), such as Latin-1 feeds, are
   rejected and count as failing.
-- The panel's Timezone and Feed monitor channel settings are stored but not used
-  by the bot.
 - The panel serves FastAPI's `/docs` and `/openapi.json`.
 - Single buttons in a CV2 ActionRow are always left-aligned; containers allow
   5 items.

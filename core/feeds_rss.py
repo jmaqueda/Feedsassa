@@ -23,7 +23,8 @@ log = logging.getLogger("tausendsassa.feeds_rss")
 
 # Configuration constants
 TZ = ZoneInfo("Europe/Berlin")
-MAX_AGE = timedelta(seconds=86400)
+# New entries older than this are skipped (RSS_MAX_POST_AGE_SECONDS, default 1 day).
+MAX_AGE = timedelta(seconds=config.max_post_age_seconds)
 
 # Fetch-once/fan-out state: each feed URL is fetched a single time per poll cycle
 # and the parsed result is handed to every guild that uses that URL. NOT_MODIFIED
@@ -350,10 +351,10 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
 
     log.debug(
         "%s (guild %s): %d entries, %d after category filter %s, checked %d (max_items): "
-        "%d new, %d edits, %d already posted, %d older than 24h, %d without id",
+        "%d new, %d edits, %d already posted, %d older than %s, %d without id",
         feed_cfg.get("name"), guild_id, len(parsed.entries), len(entries),
         sorted(wanted) if wanted else "(none)", min(len(entries), max_items),
-        counts["new"], counts["edits"], counts["posted"], counts["old"], counts["no_id"])
+        counts["new"], counts["edits"], counts["posted"], counts["old"], MAX_AGE, counts["no_id"])
     return new_embeds
 
 

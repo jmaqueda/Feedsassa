@@ -55,28 +55,6 @@ class ConfigValidator:
             return False, f"{name} must be a valid integer, got '{value}'."
     
     @staticmethod
-    def validate_user_ids(user_ids_str: str) -> Tuple[bool, str]:
-        """Validate comma-separated user IDs"""
-        if not user_ids_str.strip():
-            return False, "At least one authorized user ID is required."
-        
-        try:
-            user_ids = [int(uid.strip()) for uid in user_ids_str.split(",") if uid.strip()]
-            
-            if not user_ids:
-                return False, "No valid user IDs found."
-            
-            # Discord user IDs should be 17-19 digits (snowflakes)
-            invalid_ids = [uid for uid in user_ids if len(str(uid)) < 17 or len(str(uid)) > 19]
-            if invalid_ids:
-                return False, f"Invalid user IDs (should be 17-19 digits): {invalid_ids}"
-            
-            return True, f"Found {len(user_ids)} valid authorized user IDs."
-            
-        except ValueError as e:
-            return False, f"User IDs must be numeric values separated by commas: {e}"
-    
-    @staticmethod
     def validate_directory_permissions(path: str) -> Tuple[bool, str]:
         """Validate directory exists and is writable"""
         try:
@@ -205,11 +183,11 @@ def run_full_validation() -> Dict[str, Any]:
     valid, msg = ConfigValidator.validate_discord_token(token)
     add_result(valid, f"Discord Token: {msg}")
 
-    # User IDs validation
-    user_ids = os.getenv("AUTHORIZED_USERS", "")
-    if user_ids:
-        valid, msg = ConfigValidator.validate_user_ids(user_ids)
-        add_result(valid, f"Authorized Users: {msg}")
+    # Read when the feed module loads, after this check: a bad value fails here.
+    max_age = os.getenv("RSS_MAX_POST_AGE_SECONDS", "").strip()
+    if max_age:
+        valid, msg = ConfigValidator.validate_numeric_config(max_age, "RSS_MAX_POST_AGE_SECONDS", min_val=60)
+        add_result(valid, f"Max Post Age: {msg}")
 
     test_guild = os.getenv("TEST_GUILD_ID", "").strip()
     if test_guild and not test_guild.isdigit():

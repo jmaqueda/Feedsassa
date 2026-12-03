@@ -59,6 +59,10 @@ class FeedbackRepository(BaseRepository):
             "UPDATE feedback SET read = TRUE WHERE id = $1", feedback_id)
         return "UPDATE 1" in result
 
+    async def mark_unread(self, feedback_id: int) -> None:
+        """Show a feedback entry as unread again (the user answered by DM)."""
+        await self.execute("UPDATE feedback SET read = FALSE WHERE id = $1", feedback_id)
+
     async def set_admin_note(self, feedback_id: int, note: str) -> bool:
         """Set/update the admin note on a feedback entry."""
         result = await self.execute(

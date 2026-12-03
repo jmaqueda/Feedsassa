@@ -130,6 +130,26 @@ def bare_name(value: str) -> str:
     return raw.strip()
 
 
+async def remove_preview_webhooks(channel, bot_user) -> int:
+    """Delete the "Preview-<feed>" webhooks earlier versions left in a channel,
+    one for every feed added through /feeds (Discord allows 15 per channel).
+    Only webhooks the bot created; returns how many were removed."""
+    try:
+        hooks = await channel.webhooks()
+    except discord.HTTPException:  # includes Forbidden: no Manage Webhooks
+        return 0
+    removed = 0
+    for wh in hooks:
+        if ((wh.name or "").startswith("Preview-")
+                and getattr(wh.user, "id", None) == getattr(bot_user, "id", None)):
+            try:
+                await wh.delete(reason="Leftover feed preview webhook")
+                removed += 1
+            except discord.HTTPException:
+                pass
+    return removed
+
+
 async def _fetch_avatar(feed_type: str, name: str) -> Optional[str]:
     """Fetch avatar URL — Bluesky only (Reddit JSON blocked)."""
     if feed_type != "bluesky":
@@ -192,7 +212,7 @@ class _PreviewLayout(discord.ui.LayoutView):
         self.add_item(container)
 
     async def create_preview(self, interaction: discord.Interaction):
-        """Send a preview webhook message and show confirmation."""
+        """Post a preview card through the channel's feed webhook and show confirmation."""
         if not self.channel_id:
             await interaction.response.send_message("❌ Select a channel first.", ephemeral=True)
             return
@@ -240,11 +260,23 @@ class _PreviewLayout(discord.ui.LayoutView):
         view = feeds_cv2.build_entry_view(embed_data, self.feed_name, 0x3498DB)
 
         try:
-            wh_name = f"Preview-{self.feed_name}"[:80]
-            webhooks = await channel.webhooks()
-            wh = next((w for w in webhooks if w.name == wh_name), None)
-            if not wh:
-                wh = await channel.create_webhook(name=wh_name)
+            await remove_preview_webhooks(channel, interaction.client.user)
+            # The channel's feed webhook, the one the feed will post through:
+            # creating a webhook per preview left one behind for every feed
+            # added, and Discord allows only 15 per channel.
+            wh = await self.cog._get_or_create_webhook(channel, self.feed_name)
+            if wh is None:
+                await interaction.followup.send(
+                    f"❌ The bot can't create a webhook in {channel.mention}. Give it the "
+                    "**Manage Webhooks** permission there, then try the preview again.",
+                    ephemeral=True)
+                return
+            if self.preview_msg:  # an earlier preview of this feed
+                try:
+                    await self.preview_msg.delete()
+                except discord.HTTPException:
+                    pass
+                self.preview_msg = None
             msg = await wh.send(
                 username=self.feed_name,
                 avatar_url=self.avatar_url,
@@ -317,7 +349,7 @@ class _PreviewConfirmButton(discord.ui.Button):
         from core.feeds_dashboard import build_feeds_dashboard
         await interaction.edit_original_response(view=await build_feeds_dashboard(L.cog, interaction.guild.id))
 
-        # Clean up preview webhook
+        # Remove the preview message (the webhook is the feed's own, so it stays)
         if L.preview_msg:
             try:
                 await L.preview_msg.delete()

@@ -121,6 +121,19 @@ async def main():
     check(config.test_guild_id is None and not any("Test Guild" in e for e in run_full_validation()["errors"]),
           "empty is fine")
 
+    print("RSS_MAX_POST_AGE_SECONDS")
+    for bad in ("abc", "30"):
+        os.environ["RSS_MAX_POST_AGE_SECONDS"] = bad
+        check(any("RSS_MAX_POST_AGE_SECONDS" in e for e in run_full_validation()["errors"]),
+              "%r stops the bot at startup, with the setting's name" % bad)
+    os.environ["RSS_MAX_POST_AGE_SECONDS"] = "3600"
+    check(not any("POST_AGE" in e for e in run_full_validation()["errors"]) and config.max_post_age_seconds == 3600,
+          "a valid value is used")
+    os.environ.pop("RSS_MAX_POST_AGE_SECONDS")
+    from core import feeds_rss
+    check(feeds_rss.MAX_AGE.total_seconds() == config.max_post_age_seconds == 86400,
+          "the feed reader's cut-off comes from the setting (default 1 day)")
+
     print("anonymous feedback: no user IDs in debug logs")
     for path in ("core/feedback_menu.py", "bot.py"):
         src = (REPO / path).read_text(encoding="utf-8")

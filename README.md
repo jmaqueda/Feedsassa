@@ -27,10 +27,10 @@ and the bot's UI still use the original name, Tausendsassa.
 | | |
 |---|---|
 | **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts. Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
-| **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is removed after 3 failed deliveries. |
-| **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel, and the conversation is kept as a thread. |
+| **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is turned off after 3 failed deliveries in a row, and can be enabled again once it's fixed. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. |
+| **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel; the panel shows the whole conversation, and a user's answer marks the feedback unread again. |
 | **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, enable/disable), handle feedback, and read the **Log**. |
-| **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, removed feeds, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
+| **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, feeds turned off, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
 
 ## Screenshots
 
@@ -57,7 +57,7 @@ and the bot's UI still use the original name, Tausendsassa.
 
 - **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
-- **Added:** the web panel Log, a category filter field in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
+- **Added:** the web panel Log, a category filter field in the panel, feed alerts in a channel you pick, the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
   - Feed card Feedback buttons work after a restart.
   - Feeds that fail with HTTP errors count as failing.
@@ -65,6 +65,9 @@ and the bot's UI still use the original name, Tausendsassa.
   - A feed has one colour in `/feeds`, the panel and its cards.
   - Feeds created in the panel post as cards.
   - A fresh database install works (the missing unique constraint is back).
+  - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
+  - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
+  - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS` and `AUTHORIZED_USERS`. `RSS_MAX_POST_AGE_SECONDS` now works.
   - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs.
 
 ## Architecture
@@ -118,7 +121,7 @@ cp .env.example .env
 
 Fill in `.env`. It's git-ignored; keep it that way, since it holds your secrets.
 Set the variables below; everything else in `.env.example` can stay as it is
-(the optional ones, like `TEST_GUILD_ID` and `AUTHORIZED_USERS`, can stay empty).
+(the optional ones, like `TEST_GUILD_ID`, can stay empty).
 
 | Variable | Needed for | Value |
 |---|---|---|

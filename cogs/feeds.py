@@ -15,7 +15,7 @@ from discord.ext import commands, tasks
 
 from core import feeds_rss as rss
 from core.feeds_config import (
-    POLL_INTERVAL_MINUTES, RATE_LIMIT_SECONDS, FAILURE_THRESHOLD,
+    POLL_INTERVAL_MINUTES, FAILURE_THRESHOLD,
 )
 from core.retry_handler import retry_handler
 from core.config import config
@@ -40,7 +40,7 @@ class FeedCog(commands.Cog):
         self._webhook_cache: Dict[int, discord.Webhook] = {}  # channel_id -> webhook
         # Channels where webhook creation was denied (missing Manage Webhooks).
         # Feeds posting there fall back to the bot, but after FAILURE_THRESHOLD
-        # cycles they're removed since the channel can't be configured.
+        # cycles they're turned off until an admin fixes the permission.
         self._webhook_denied: set[int] = set()
 
         # Health stats per feed
@@ -152,10 +152,12 @@ class FeedCog(commands.Cog):
     async def _record_delivery_failure(self, guild_id: int, feed_cfg: dict,
                                        reason: str = "nothing could be posted"):
         """Record a poll cycle in which a feed's entries could not be delivered
-        by any means (webhook and bot fallback both failed, or the channel is
-        gone). After FAILURE_THRESHOLD consecutive such cycles the feed is
-        deleted, so broken feeds in guilds we can't fix don't linger forever.
-        Both steps go to the guild's web panel Log with `reason`.
+        (the channel is gone, the bot can't create a webhook there, or nothing
+        got through). After FAILURE_THRESHOLD consecutive such cycles the feed
+        is turned off, not deleted: its settings stay, and an admin can enable
+        it again in /feeds or the web panel once the cause is fixed. Each step
+        goes to the guild's web panel Log with `reason`; turning it off is also
+        posted in the server's feed monitor channel, if one is set.
         """
         name = feed_cfg.get("name")
         st = self.stats.setdefault(guild_id, {}).setdefault(
@@ -170,24 +172,59 @@ class FeedCog(commands.Cog):
             await feed_events.record(
                 self.bot.db, guild_id, "warning", "delivery_failed",
                 f"Couldn't deliver new entries ({count}/{FAILURE_THRESHOLD}): {reason}. "
-                f"The feed is deleted after {FAILURE_THRESHOLD} failed polls in a row.",
+                f"The feed is turned off after {FAILURE_THRESHOLD} failed polls in a row.",
                 feed_cfg)
-        else:
-            feed_id = feed_cfg.get("id")
-            self.log.warning(
-                "Deleting feed '%s' (id=%s) in guild %s after %d consecutive delivery failures",
-                name, feed_id, guild_id, count)
-            # Recorded before the delete so the event still links to the feed row.
-            await feed_events.record(
-                self.bot.db, guild_id, "error", "feed_auto_deleted",
-                f"Feed deleted after {count} failed deliveries in a row: {reason}. "
-                f"Fix the cause, then add it again.", feed_cfg)
-            try:
-                if feed_id and self.bot.db:
-                    await self.bot.db.feeds.delete_feed(feed_id)
-            except Exception:
-                self.log.exception("Failed to delete broken feed '%s' (id=%s)", name, feed_id)
-            self._evict_feed(guild_id, name)
+            return
+
+        feed_id = feed_cfg.get("id")
+        self.log.warning(
+            "Turning off feed '%s' (id=%s) in guild %s after %d consecutive delivery failures",
+            name, feed_id, guild_id, count)
+        try:
+            if feed_id and self.bot.db:
+                await self.bot.db.feeds.disable_feed(feed_id)
+        except Exception:
+            self.log.exception("Failed to turn off feed '%s' (id=%s)", name, feed_id)
+            return  # still enabled in the database: try again next poll
+        feed_cfg["enabled"] = False  # the cached entry; the next DB refresh agrees
+        st["delivery_failures"] = 0  # enabling it again starts a fresh count
+        await feed_events.record(
+            self.bot.db, guild_id, "error", "feed_auto_disabled",
+            f"Turned the feed off after {count} failed deliveries in a row: {reason}. "
+            f"Fix the cause, then enable it again in /feeds or here.", feed_cfg)
+        await self._notify_monitor(
+            guild_id, feed_cfg, "⛔",
+            f"turned off after {count} failed deliveries in a row: {reason}. "
+            f"Fix the cause, then enable it again in /feeds or the web panel.")
+
+    async def _notify_monitor(self, guild_id: int, feed_cfg: dict, icon: str, text: str) -> None:
+        """Post a one-line notice about a feed in the server's feed monitor
+        channel (set in the web panel), if it has one. Only for things an admin
+        should act on: a feed that keeps failing, recovers, or was turned off.
+        Never raises; the web panel Log has the full record either way.
+        """
+        if not self.bot.db:
+            return
+        try:
+            channel_id = await self.bot.db.feeds.get_monitor_channel(guild_id)
+        except Exception:
+            self.log.warning("Couldn't read the monitor channel of guild %s", guild_id, exc_info=True)
+            return
+        if not channel_id:
+            return
+        channel = self.bot.get_channel(channel_id)
+        # get_channel() searches every server: only post inside this one.
+        if channel is None or getattr(getattr(channel, "guild", None), "id", None) != int(guild_id):
+            self.log.warning("Monitor channel %s of guild %s is gone or not in that server",
+                             channel_id, guild_id)
+            return
+        name = discord.utils.escape_markdown(str(feed_cfg.get("name") or "A feed"))
+        try:
+            await channel.send(f"{icon} **{name}** {text}"[:2000], suppress_embeds=True,
+                               allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as exc:
+            self.log.warning("Couldn't post in the monitor channel #%s of guild %s: %s",
+                             getattr(channel, "name", channel_id), guild_id, exc)
 
     @staticmethod
     def _entry_label(entry: dict) -> str:
@@ -564,6 +601,8 @@ class FeedCog(commands.Cog):
                     await feed_events.record(
                         self.bot.db, guild_id, "info", "fetch_recovered",
                         f"Fetching again after {st['failures']} failed polls.", feed_cfg)
+                    await self._notify_monitor(guild_id, feed_cfg, "✅",
+                                               f"is fetching again after {st['failures']} failed polls.")
                 st["failures"] = 0
                 st["last_success"] = now
                 if feed_id and self.bot.db:
@@ -590,6 +629,10 @@ class FeedCog(commands.Cog):
                         self.bot.db, guild_id, "warning", "fetch_failing",
                         f"Couldn't fetch the feed {st['failures']} polls in a row: "
                         f"{fail_reason}. The bot keeps trying every poll.", feed_cfg)
+                    await self._notify_monitor(
+                        guild_id, feed_cfg, "⚠️",
+                        f"couldn't be fetched {st['failures']} polls in a row ({fail_reason}). "
+                        f"The bot keeps trying every poll.")
                 if feed_id and self.bot.db:
                     try:
                         await self.bot.db.feeds.increment_failure_count(feed_id)

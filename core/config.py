@@ -1,6 +1,6 @@
 # core/config.py
 import os
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 import logging
 
 log = logging.getLogger("tausendsassa.config")
@@ -56,10 +56,6 @@ class BotConfig:
         return int(os.getenv("RSS_MAX_POST_AGE_SECONDS", "86400"))
     
     @property
-    def rate_limit_seconds(self) -> int:
-        return int(os.getenv("RSS_RATE_LIMIT_SECONDS", "30"))
-    
-    @property
     def failure_threshold(self) -> int:
         return int(os.getenv("RSS_FAILURE_THRESHOLD", "3"))
     
@@ -80,12 +76,6 @@ class BotConfig:
             'bbc': 90,      # BBC News had multiple failures
             'postillon': 90,  # Der Postillon had multiple failures
         }
-    
-    @property
-    def authorized_users(self) -> List[int]:
-        users_str = os.getenv("AUTHORIZED_USERS", "")
-        return [int(user_id.strip()) for user_id in users_str.split(",") if user_id.strip()]
-    
     
     # Cache Configuration
     @property
@@ -155,11 +145,10 @@ class BotConfig:
         log.info(f"  Owner ID: {self.owner_id}")
         log.info(f"  Log Level: {self.log_level}")
         log.info(f"  RSS Poll Interval: {self.poll_interval_minutes} minutes")
-        log.info(f"  RSS Rate Limit: {self.rate_limit_seconds} seconds")
+        log.info(f"  RSS Max Post Age: {self.max_post_age_seconds} seconds")
         log.info(f"  RSS Failure Threshold: {self.failure_threshold}")
         log.info(f"  Max Cache Size: {self.max_cache_size_mb} MB")
         log.info(f"  HTTP Timeout: {self.http_timeout} seconds")
-        log.info(f"  Authorized Users: {len(self.authorized_users)} users")
         log.info(f"  Database: {self.db_host}:{self.db_port}/{self.db_name}")
 
 # Global configuration instance

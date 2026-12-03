@@ -5,10 +5,7 @@ from core.config import config
 
 # Configuration constants (now using centralized config)
 POLL_INTERVAL_MINUTES = config.poll_interval_minutes
-MAX_POST_AGE_SECONDS = config.max_post_age_seconds
-RATE_LIMIT_SECONDS = config.rate_limit_seconds
 FAILURE_THRESHOLD = config.failure_threshold
-AUTHORIZED_USERS = config.authorized_users
 
 # Predefined color choices for easier selection
 COLOR_CHOICES = [

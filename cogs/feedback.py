@@ -138,6 +138,8 @@ class FeedbackCog(commands.Cog):
                     image=image,
                     image_mime=image_mime,
                 )
+                # So the panel's Feedback card shows it as unread again.
+                await db.feedback.mark_unread(latest["id"])
                 log.info("Recorded incoming DM from user=%s into feedback thread=%s (image=%s)",
                          message.author.id, latest["id"], bool(image))
         except Exception:

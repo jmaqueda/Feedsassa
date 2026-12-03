@@ -135,7 +135,12 @@ async def main():
     log.propagate = False
     rec = Records()
     log.addHandler(rec)
-    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db))
+    notices = []
+
+    async def notify(guild_id, feed_cfg, icon, text):
+        notices.append((guild_id, feed_cfg.get("name"), icon, text))
+
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db), _notify_monitor=notify)
     session = aiohttp.ClientSession()
 
     stats = {}
@@ -165,6 +170,8 @@ async def main():
     check(ev[0]["level"] == "warning" and "HTTP 404" in ev[0]["message"]
           and ev[0]["feed_id"] == 7 and ev[0]["feed_name"] == "T" and ev[0]["guild_id"] == 1,
           "the Log event names the reason, feed and guild")
+    check(len(notices) == 1 and notices[0][:2] == (1, "T") and "HTTP 404" in notices[0][3],
+          "one monitor notice for the outage, with the reason: %s" % notices)
 
     print("recovery")
     state["mode"] = "ok"
@@ -174,6 +181,7 @@ async def main():
     check(len(rec.at(logging.INFO, "fetching again")) == 1, "recovery logged once")
     check(db.events.kinds() == ["fetch_failing", "fetch_recovered"]
           and db.events.rows[-1]["level"] == "info", "recovery recorded in the Log")
+    check(len(notices) == 2 and "fetching again" in notices[1][3], "and one monitor notice for it")
     check(url not in rss.last_fetch_error, "reason cleared on success")
 
     print("304 Not Modified")

@@ -44,11 +44,30 @@ class Events:
 
 
 class Feeds:
-    def __init__(self, order):
-        self.order = order
+    def __init__(self, order, monitor=None, fail_disable=False):
+        self.order, self.monitor, self.fail_disable = order, monitor, fail_disable
 
     async def delete_feed(self, feed_id):
         self.order.append("delete")
+
+    async def disable_feed(self, feed_id):
+        if self.fail_disable:
+            raise RuntimeError("pool closed")
+        self.order.append("disable:%s" % feed_id)
+
+    async def get_monitor_channel(self, guild_id):
+        return self.monitor
+
+
+class Channel:
+    def __init__(self, cid, guild_id, fail=False):
+        self.id, self.name, self.guild = cid, "alerts", types.SimpleNamespace(id=guild_id)
+        self.sent, self.fail = [], fail
+
+    async def send(self, content=None, **kw):
+        if self.fail:
+            raise discord.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+        self.sent.append((content, kw))
 
 
 class Records(logging.Handler):
@@ -65,7 +84,7 @@ async def main():
     log.propagate = False
     log.addHandler(logging.NullHandler())
 
-    print("delivery failures, then the feed is deleted")
+    print("delivery failures, then the feed is turned off (not deleted)")
     order = []
     events = Events()
     orig_add = events.add
@@ -75,24 +94,88 @@ async def main():
         await orig_add(*a, **kw)
 
     events.add = add_and_note
-    db = types.SimpleNamespace(events=events, feeds=Feeds(order))
-    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db), stats={},
-                                 _feeds_cache={1: [{"name": "F"}]})
+    alerts = Channel(77, 1)
+    channels = {77: alerts, 88: Channel(88, 2)}
+    db = types.SimpleNamespace(events=events, feeds=Feeds(order, monitor=77))
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel=channels.get),
+                                 stats={}, _feeds_cache={1: [{"name": "F"}]})
     stub._evict_feed = types.MethodType(FeedCog._evict_feed, stub)
-    cfg = {"id": 9, "name": "F", "channel_id": 5}
+    stub._notify_monitor = types.MethodType(FeedCog._notify_monitor, stub)
+    cfg = {"id": 9, "name": "F", "channel_id": 5, "enabled": True}
     reason = "channel 5 doesn't exist or the bot can't see it"
     for _ in range(FAILURE_THRESHOLD):
         await FeedCog._record_delivery_failure(stub, 1, cfg, reason)
     kinds = [r["kind"] for r in events.rows]
-    check(kinds == ["delivery_failed"] * (FAILURE_THRESHOLD - 1) + ["feed_auto_deleted"],
-          "warnings for each failed poll, then feed_auto_deleted: %s" % kinds)
-    check("(1/%d)" % FAILURE_THRESHOLD in events.rows[0]["message"] and reason in events.rows[0]["message"],
-          "delivery_failed gives the count and the reason")
+    check(kinds == ["delivery_failed"] * (FAILURE_THRESHOLD - 1) + ["feed_auto_disabled"],
+          "warnings for each failed poll, then feed_auto_disabled: %s" % kinds)
+    check("(1/%d)" % FAILURE_THRESHOLD in events.rows[0]["message"] and reason in events.rows[0]["message"]
+          and "turned off" in events.rows[0]["message"],
+          "delivery_failed gives the count, the reason and what happens next")
     last = events.rows[-1]
     check(last["level"] == "error" and reason in last["message"] and last["feed_id"] == 9
           and last["source"] == "bot" and last["actor_id"] is None,
-          "feed_auto_deleted is an error from the bot, with the reason and the feed id")
-    check(order[-2:] == ["event:feed_auto_deleted", "delete"], "recorded before the feed row is deleted")
+          "feed_auto_disabled is an error from the bot, with the reason and the feed id")
+    check("delete" not in order and order[-2:] == ["disable:9", "event:feed_auto_disabled"],
+          "the feed row is turned off, never deleted: %s" % order)
+    check(cfg["enabled"] is False and stub._feeds_cache == {1: [{"name": "F"}]},
+          "the cached feed is marked off and stays listed (so /feeds can enable it)")
+    check(stub.stats[1]["F"]["delivery_failures"] == 0, "the failure streak starts over")
+    check(len(alerts.sent) == 1 and "**F**" in alerts.sent[0][0] and "turned off" in alerts.sent[0][0]
+          and reason in alerts.sent[0][0], "the monitor channel gets one notice: %r" % alerts.sent)
+    kw = alerts.sent[0][1]
+    check(kw.get("suppress_embeds") is True and kw.get("allowed_mentions") is not None
+          and not kw["allowed_mentions"].everyone and not kw["allowed_mentions"].users
+          and not kw["allowed_mentions"].roles, "the notice can't ping anyone or unfurl links")
+
+    print("turning the feed off fails: it stays on and tries again next poll")
+    order, events = [], Events()
+    db = types.SimpleNamespace(events=events, feeds=Feeds(order, monitor=77, fail_disable=True))
+    alerts = Channel(77, 1)
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get),
+                                 stats={}, _feeds_cache={})
+    stub._notify_monitor = types.MethodType(FeedCog._notify_monitor, stub)
+    cfg = {"id": 9, "name": "F", "enabled": True}
+    for _ in range(FAILURE_THRESHOLD + 1):
+        await FeedCog._record_delivery_failure(stub, 1, cfg, reason)
+    check(cfg["enabled"] is True and "feed_auto_disabled" not in [r["kind"] for r in events.rows]
+          and not alerts.sent, "no 'turned off' entry or notice while the database still has it on")
+
+    print("monitor notices stay in the feed's own server")
+    for label, monitor, chans in [
+        ("no monitor channel set", None, {}),
+        ("channel of another server", 88, {88: Channel(88, 2)}),
+        ("channel the bot can't see", 99, {}),
+    ]:
+        events = Events()
+        db = types.SimpleNamespace(events=events, feeds=Feeds([], monitor=monitor))
+        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel=chans.get))
+        await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
+        check(all(not c.sent for c in chans.values()), "nothing posted: " + label)
+    rec = Records()
+    log.addHandler(rec)
+    try:
+        locked = Channel(77, 1, fail=True)
+        db = types.SimpleNamespace(feeds=Feeds([], monitor=77))
+        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: locked}.get))
+        await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
+        broken = types.SimpleNamespace(get_monitor_channel=None)
+
+        async def boom(gid):
+            raise RuntimeError("pool closed")
+
+        broken.get_monitor_channel = boom
+        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=types.SimpleNamespace(feeds=broken)))
+        await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
+    finally:
+        log.removeHandler(rec)
+    check(len([r for r in rec.records if r.levelno == logging.WARNING]) == 2,
+          "a locked channel or a database error is a warning, never an exception")
+    alerts = Channel(77, 1)
+    db = types.SimpleNamespace(feeds=Feeds([], monitor=77))
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get))
+    await FeedCog._notify_monitor(stub, 1, {"name": "*Bold* @everyone"}, "!", "y" * 3000)
+    check(len(alerts.sent[0][0]) <= 2000 and "\\*Bold\\*" in alerts.sent[0][0],
+          "the feed name is escaped and the notice fits one message")
 
     print("posting errors and failed crossposts")
     events = Events()
@@ -334,6 +417,34 @@ async def main():
     check(feed_events.short_error(TimeoutError()) == "TimeoutError", "short_error: no message")
     check(FeedCog._entry_label({"entry_link": "https://x"}) == "https://x", "entry label falls back to the link")
     check(len(FeedCog._entry_label({"title": "t" * 300})) == 120, "entry label is cut to 120")
+
+    print("a user's DM answer marks the feedback unread")
+    from cogs.feedback import FeedbackCog
+    calls = []
+
+    class FeedbackRepo:
+        async def get_latest_feedback_for_user(self, uid):
+            return {"id": 12, "guild_id": 1} if uid == 7 else None
+
+        async def add_message(self, **kw):
+            calls.append(("add", kw["feedback_id"], kw["direction"], kw["content"]))
+
+        async def mark_unread(self, fid):
+            calls.append(("unread", fid))
+
+    cog = FeedbackCog.__new__(FeedbackCog)
+    cog.bot = types.SimpleNamespace(db=types.SimpleNamespace(is_connected=True, feedback=FeedbackRepo()))
+
+    def dm(uid, text):
+        return types.SimpleNamespace(guild=None, content=text, attachments=[],
+                                     author=types.SimpleNamespace(id=uid, bot=False))
+
+    await cog.on_message(dm(7, "still broken"))
+    check(calls == [("add", 12, "in", "still broken"), ("unread", 12)],
+          "stored in the thread, then the feedback is unread again: %s" % calls)
+    calls.clear()
+    await cog.on_message(dm(8, "hello?"))
+    check(calls == [], "a DM from someone without feedback changes nothing")
 
     print(f"\nALL PASSED ({ok_count} checks)")
 
