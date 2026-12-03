@@ -5,11 +5,8 @@ import os
 
 from core.config import config as bot_config
 
-# Constants for external links
-GITHUB_EMOJI_ID = 1415543938135359550
-GITHUB_URL = "https://github.com/spa1teN/Tausendsassa"
-DEV_SERVER_EMOJI_ID = 1415544743961694258
-DEV_SERVER_URL = "https://discord.gg/yVNkpH6vDS"
+# Source code of this fork (Feedsassa, based on spa1teN/Tausendsassa).
+GITHUB_URL = "https://github.com/jmaqueda/Feedsassa"
 
 def build_help_view(help_content: str) -> discord.ui.LayoutView:
     """Components-V2 help card: title, the commands.md body, and link buttons.
@@ -25,10 +22,9 @@ def build_help_view(help_content: str) -> discord.ui.LayoutView:
         container.add_item(discord.ui.TextDisplay(help_content[i:i + 3900]))
     container.add_item(discord.ui.Separator())
     row = discord.ui.ActionRow()
-    row.add_item(discord.ui.Button(emoji=f"<:github:{GITHUB_EMOJI_ID}>", label="GitHub",
-                                   style=discord.ButtonStyle.link, url=GITHUB_URL))
-    row.add_item(discord.ui.Button(emoji=f"<:devserver:{DEV_SERVER_EMOJI_ID}>", label="Dev Server",
-                                   style=discord.ButtonStyle.link, url=DEV_SERVER_URL))
+    # Plain label: the upstream button used a custom emoji owned by the
+    # original bot's application, which this bot can't rely on.
+    row.add_item(discord.ui.Button(label="GitHub", style=discord.ButtonStyle.link, url=GITHUB_URL))
     if bot_config.webapp_url:
         row.add_item(discord.ui.Button(label="Webapp", emoji="🌐",
                                        style=discord.ButtonStyle.link, url=bot_config.webapp_url))
