@@ -1,321 +1,226 @@
-"""Legal documents embedded as source — served at /privacy and /terms."""
+"""Legal documents embedded as source — served at /privacy and /terms.
+
+OPERATOR: these are a draft describing what this code does, not legal advice.
+Before running a public instance, replace every "[Operator: ...]" placeholder
+(contact, hosting location, backups) and review the text for your situation.
+"""
 
 PRIVACY_POLICY = """# Privacy Policy
 
-**Last Updated:** July 19, 2026
+**Last Updated:** December 3, 2026
 
-This Privacy Policy describes how Tausendsassa Discord Bot ("Bot") and its
-associated web admin panel ("Web Panel") collect, use, and protect your
-information.
+This Privacy Policy describes how this Discord bot ("Bot") and its web admin
+panel ("Web Panel") collect, use, and protect information. The Bot is an
+instance of Feedsassa, which is based on Tausendsassa; it is run by the
+operator named in Section 10, not by the authors of that software.
 
 ## 1. Information We Collect
 
 ### Automatically Collected Data
-- **Discord User IDs**: To identify users for map pins, cooldown tracking, and
-  OAuth2 login.
-- **Discord Server IDs**: To maintain server-specific configurations.
-- **Discord Channel IDs**: To post feeds, calendar summaries, and maps in
-  configured channels.
-- **Interaction Data**: Slash command usage, button clicks, and component
-  interactions for functionality and analytics.
+- **Discord Server IDs and names**: To keep each server's configuration.
+- **Discord Channel IDs**: To post feeds in the channels admins choose.
+- **Discord User IDs**: For Web Panel login, feedback senders who are not
+  anonymous, and the admin who made a change (see "Activity Log" below).
+- **Interaction Data**: Slash commands, button clicks and other component
+  interactions, needed to respond to them and counted for analytics.
 
-### User-Provided Data
-- **RSS/Atom Feed URLs**: Feed sources you configure for monitoring.
-- **Location Information**: Geographic locations you voluntarily share via the
-  `/map` pin feature, including geocoded coordinates from Nominatim
-  (OpenStreetMap).
-- **Map Customizations**: Pin colors and map region preferences.
-- **Calendar URLs**: iCal/ICS calendar feeds you configure for event
-  synchronization.
-- **Calendar Filters**: Blacklist and whitelist terms for event filtering.
-- **Discord Event Data**: Event titles, descriptions, and timing from iCal
-  feeds.
-- **Server Settings**: Feed configurations, calendar settings, timezone
-  preferences, moderation settings, and webhook URLs.
-- **Feedback Submissions**: Messages, subject category, and anonymity
-  preference sent via the `/feedback` slash command.
+### Data Provided by Server Admins
+- **Feed Settings**: Feed URLs, target channels, category filters, colours,
+  names, avatars and webhook URLs.
+- **Server Settings**: Timezone and feed monitor channel.
+
+### Feedback
+- **Feedback Submissions**: Message, subject and anonymity choice sent with
+  `/feedback` or a feed card's Feedback button. Anonymous feedback is stored
+  without your user ID.
+- **Feedback Conversations**: When an admin replies to non-anonymous feedback,
+  the reply is sent to you as a direct message, and both that reply and your
+  direct-message answers to the Bot (text and the first image, up to 5 MB) are
+  stored as the conversation thread. Direct messages are only stored if you
+  have submitted feedback before.
+
+### Activity Log
+- The Web Panel's Log lists, per server, feed problems the Bot encountered
+  (failed fetches or posts, removed feeds) and changes admins made to feeds and
+  feedback, with the admin's Discord user ID and display name.
 
 ### OAuth2 Data (Web Panel)
-- Discord username, avatar hash, and list of guilds where you have
-  administrative permissions (for access control only — not stored
-  persistently).
+- When you log in, the Web Panel receives your Discord user ID, username,
+  avatar and the list of servers you belong to. It keeps your ID, username,
+  avatar and the servers you can manage in your session cookie (Section 6); it
+  does not store them in its database.
 
 ### Technical Data
-- **Log Data**: Error logs, system performance metrics, and operational status.
-- **Cache Data**: HTTP cache for feed requests (ETag, Last-Modified), webhook
-  cache, and map image cache (all automatically managed).
-- **Analytics**: Anonymous page-view, map-view, slash-command, and
-  component-interaction counters aggregated hourly. No per-user analytics are
-  stored.
+- **Log Files**: Error and operational logs of the Bot and Web Panel.
+- **Cache Data**: HTTP caching for feed requests (ETag, Last-Modified) and
+  cached webhook details, managed automatically.
+- **Analytics**: Hourly counts of page views, slash commands and component
+  interactions. No per-user analytics are stored.
 
-## 2. How We Use Your Information
+## 2. How We Use Information
 
-### Core Functionality
-- **RSS/Atom Feeds**: Monitor and post feed updates to configured channels via
-  Discord webhooks.
-- **Reddit & Bluesky Feeds**: Fetch and display posts from Reddit (via public
-  RSS and authenticated JSON API) and Bluesky (via AT Protocol).
-- **RedGifs Media**: Resolve RedGifs links to downloadable media for inline
-  display (guild-gated).
-- **Interactive Maps**: Display user-set location pins on rendered maps,
-  accessible via Discord CV2 messages, the 3D globe page, and Discord
-  Activities.
-- **Calendar Integration**: Fetch iCal data, manage Discord event lifecycle
-  (create/start/end automatically), and post weekly summaries.
-- **Moderation Logging**: Record join, leave, kick, ban, unban, and timeout
-  events for server admins.
-- **Feedback System**: Collect and manage user-submitted feedback with
-  per-guild status tracking.
-- **System Operation**: Maintain bot functionality, monitor health, and
-  troubleshoot issues.
+- **Feeds**: Fetch the configured RSS/Atom, Reddit and Bluesky feeds and post
+  new entries to the configured channels, mostly through Discord webhooks.
+- **Feedback**: Deliver feedback to the server's admins and the Bot operator,
+  and let admins reply by direct message.
+- **Web Panel**: Let server admins manage their servers' feeds and feedback,
+  and show them their server's Activity Log.
+- **Operation**: Keep the Bot running, monitor its health and fix problems.
 
-### Data Processing
-- All data processing and storage occurs on the host server (PostgreSQL
-  database, local filesystem).
-- No data is sold, traded, or rented to third parties.
-- External service calls are limited to what each feature requires — see
-  Section 4.
+No information is sold, traded or rented. External services are contacted only
+as each feature requires (Section 4).
 
 ## 3. Data Storage and Security
 
 ### Storage
-- **Primary storage**: PostgreSQL database (hosted on the same server).
-- **Map cache**: PNG images in `data/map_cache/` and per-guild directories.
-- **Logs**: Rotating log files with automatic cleanup.
-- **Backups**: Automated `pg_dump` backups stored locally, oldest removed after
-  7 days.
+- **Database**: PostgreSQL on the operator's server.
+- **Logs**: Rotating log files.
+- **Backups**: [Operator: describe your backups, or state that there are none.]
 
-### Data Security
-- Access to the database and server restricted to the bot operator.
-- Database credentials never exposed to the Discord client or web visitors.
-- Web Panel sessions use server-side signed cookies (itsdangerous) with 7-day
-  expiry.
-- Map pins and GeoJSON endpoints require Discord OAuth2 login or a shared
-  access token — they are not publicly accessible.
-- Regular automated backups of all configuration and user data.
+### Security
+- Database and server access is limited to the Bot operator.
+- Database credentials are never exposed to Discord or Web Panel visitors.
+- The Web Panel only shows a server to users with administrator permission on
+  it (and to the Bot owner), and only that server's data.
 
-### Data Retention
-- **Server Configuration**: Retained while the bot is active on the server.
-- **Location Data (Map Pins)**: Stored until you remove your pin or leave the
-  server (one pin per user per guild).
-- **Calendar Data**: Stored until the calendar is removed by an admin.
-- **Discord Events**: Stored while active; cleaned up when events are deleted.
-- **Log Data**: Rotated daily with limited retention.
-- **Cache Data**: Managed automatically with size limits and periodic cleanup.
-- **Analytics**: Hourly rollups retained indefinitely (aggregate counts only,
-  no user-level data).
-- **Feedback**: Retained until the bot leaves the server; can be archived by
-  admins.
+### Retention
+- **Server Configuration and Feedback**: Kept while the Bot is on the server,
+  or until admins or the operator delete them.
+- **Activity Log**: Entries are deleted after 30 days.
+- **Posted-Entry Records** (to avoid posting duplicates): Pruned automatically.
+- **Log Files and Cache**: Rotated or cleaned up automatically.
+- **Analytics**: Hourly aggregate counts, kept indefinitely.
 
-## 4. Data Sharing and Third Parties
+## 4. Third-Party Services
 
-### No Data Sales
-We do not sell, trade, or rent your personal information to third parties.
+- **Discord**: All Bot functionality runs through Discord's API, which receives
+  user, server and message data as part of normal operation.
+- **Feed Sources**: The configured feed URLs are fetched, and article pages may
+  be fetched to find images and videos.
+- **Reddit and Bluesky**: Reddit feeds use Reddit's public RSS (and, if the
+  operator configures a Reddit cookie, its JSON API for image galleries);
+  Bluesky feeds use the Bluesky public API.
+- **Media Hosts**: Images and videos linked from feed entries are displayed
+  through Discord.
 
-### External Services
-- **Discord API**: All bot functionality depends on Discord's API. User IDs,
-  server IDs, and message content are transmitted to Discord as part of normal
-  bot operation.
-- **Nominatim / OpenStreetMap**: Location queries from map pins are sent to
-  OSM's geocoding service to resolve coordinates.
-- **iCal Hosts**: Calendar URLs (Google Calendar, Outlook, etc.) are fetched to
-  retrieve event data.
-- **Reddit**: Feed polling uses Reddit's public RSS endpoints and authenticated
-  JSON API (gallery resolution) with a stored browser cookie.
-- **Bluesky**: Feed polling uses the Bluesky AT Protocol public API.
-- **RedGifs**: Media resolution uses the RedGifs API v2 for HD media download.
-- **CDN / Basemaps**: The 3D globe pages load map tiles from CARTO CDN and
-  MapLibre.
+## 5. Your Choices
 
-### Visibility
-- **Map pins** are visible to all members of the server where they were set,
-  and to authenticated users of the Web Panel with access to that server's map.
-- **RSS feed and calendar configurations** are visible to server admins via the
-  Web Panel and Discord dashboards.
-- **Calendar events and summaries** are visible to all server members in
-  configured channels.
-- **Moderation logs** are visible to server admins via the Web Panel.
-
-## 5. Your Rights and Choices
-
-### Data Control
-- **Remove Pins**: Delete your location data using the `/map` command or the
-  pin options menu.
-- **Remove Calendars**: Server admins can remove calendars via Discord commands
-  or the Web Panel.
-- **Leave Servers**: Your map pin is automatically removed when you leave or
-  are removed from a server.
-- **Feedback**: Submitted feedback can be archived by server admins. The
-  `/feedback` command includes an anonymous-submission option.
-- **Contact Admins**: For data deletion requests, contact a server
-  administrator or the bot operator.
-
-### Access
-- View your current map pin via the `/map` command or the 3D globe page.
-- Update your pin location at any time (subject to per-guild cooldown limits).
-- Server admins can view and manage all server data via the Web Panel.
+- **Anonymous Feedback**: `/feedback` has an anonymous option.
+- **Deletion Requests**: Ask a server administrator or the Bot operator
+  (Section 10) to delete your feedback or conversation.
+- **Server Admins** can view and manage their server's feeds and feedback in the
+  Web Panel, and remove the Bot from their server at any time.
 
 ## 6. Cookies
 
-The Web Panel uses a single session cookie (`session`) set by Starlette
-SessionMiddleware. It contains a signed, opaque session identifier — no
-personal data is stored in the cookie itself. The cookie expires after 7 days
-of inactivity. No tracking or advertising cookies are used.
+The Web Panel uses one cookie, `session`. It holds your Discord user ID,
+username, avatar and the servers you can manage, signed so it cannot be
+altered (but not encrypted), and expires after 7 days. No tracking or
+advertising cookies are used.
 
-## 7. Data Processing Legal Basis
+## 7. Legal Basis
 
-We process your data based on:
-- **Legitimate Interest**: Bot functionality and system operation.
-- **Consent**: Voluntary participation in map features and feedback submission.
-- **Contract Performance**: Providing requested bot services to server admins.
+- **Legitimate Interest**: Operating the Bot and the Web Panel.
+- **Consent**: Submitting feedback and answering by direct message.
+- **Contract Performance**: Providing the services server admins set up.
 
-## 8. International Data Transfers
+## 8. Location and Transfers
 
-- The bot operates on a server located in Germany.
-- Discord services operate globally with their own data protection measures.
-- Geocoding queries to OpenStreetMap may involve international data
-  transmission.
-- Feed polling fetches data from servers worldwide based on configured URLs.
+- The Bot and Web Panel run on a server in [Operator: country/region].
+- Discord processes data globally under its own policies.
+- Feeds are fetched from servers worldwide, depending on the configured URLs.
 
 ## 9. Children's Privacy
 
-This bot is not intended for children under 13. We do not knowingly collect
-information from children under 13. If you believe a child has provided
-information, please contact us.
+The Bot is not intended for children under 13 and does not knowingly collect
+their information. If you believe a child has provided information, contact
+the operator.
 
-## 10. Changes to This Policy
+## 10. Changes and Contact
 
-We may update this Privacy Policy periodically. Changes will be posted at
-`/privacy` on the Web Panel with an updated date. Continued use constitutes
-acceptance of changes.
+This policy may change; updates are posted at `/privacy` with a new date.
 
-## 11. Contact Information
-
-For privacy-related questions or requests:
-- Contact the bot operator via Discord: `spa1teN`
-- Use the `/feedback` slash command in any server where the bot is active
-- Review the bot documentation and data management commands
+For privacy questions or requests:
+- [Operator: contact, e.g. Discord username or email]
+- Use `/feedback` in any server where the Bot is active
 """
 
 TERMS_OF_SERVICE = """# Terms of Service
 
-**Last Updated:** July 19, 2026
+**Last Updated:** December 3, 2026
 
-Welcome to Tausendsassa ("Bot"). These Terms of Service ("Terms") govern your
-use of the Bot, its associated web admin panel ("Web Panel"), and all related
-services. By using the Bot, you agree to these Terms. If you do not agree, do
-not use the Bot.
+These Terms of Service ("Terms") govern your use of this Discord bot ("Bot")
+and its web admin panel ("Web Panel"). The Bot is an instance of Feedsassa,
+based on Tausendsassa, run by the operator named in Section 9. By using the
+Bot, you agree to these Terms. If you do not agree, do not use the Bot.
 
 ## 1. Services Provided
 
-The Bot provides the following services on Discord:
-
-1. **RSS/Atom Feed Integration**: Monitors and posts feed updates to configured
-   channels, supporting standard RSS, Reddit, Bluesky, and other sources.
-2. **Interactive Map System**: Allows users to pin locations on world, regional,
-   and local maps with a 3D globe view and Discord Activity integration.
-3. **Calendar Integration**: Synchronizes iCal/ICS calendars with Discord,
-   automatically managing event creation, start, and end, plus weekly summaries.
-4. **Moderation Logging**: Records member join/leave events and moderation
-   actions (kick, ban, unban, timeout) with moderator and reason tracking.
-5. **Feedback System**: Per-server feedback collection with status management.
-6. **Web Admin Panel**: Browser-based dashboard at
-   `tausendsassa-bot.eu` where server admins can manage feeds,
-   calendars, maps, moderation settings, and feedback.
+1. **News Feeds**: Posts new entries from RSS/Atom, Reddit and Bluesky feeds to
+   channels chosen by server admins, with optional category filters.
+2. **Feedback**: Lets members send feedback to server admins and the operator,
+   and lets admins reply by direct message.
+3. **Web Panel**: A browser dashboard where server admins manage feeds and
+   feedback and see their server's Activity Log.
 
 ## 2. User Responsibilities
 
-1. **Server Management**: You are responsible for inviting and configuring the
-   Bot in your servers.
-2. **Permissions**: Ensure the Bot has the permissions it needs (send messages,
-   manage webhooks, create events, embed links, attach files, etc.).
-3. **Content Compliance**: Do not use the Bot to distribute illegal content,
-   spam, or violate Discord's Terms of Service or Community Guidelines.
-4. **Location Data**: When using map features, only share location information
-   you are comfortable making visible to server members and authenticated Web
-   Panel users.
-5. **Feed Sources**: You are responsible for the content of RSS feeds, Reddit
-   subreddits/users, and Bluesky accounts you configure. The Bot does not
-   endorse or moderate third-party feed content.
-6. **Calendar Data**: When configuring iCal calendars, ensure you have
-   permission to sync and display the events. Calendar events will be visible
-   to all server members in configured channels, and Discord events will be
-   automatically started and ended based on calendar timing.
-7. **Calendar Configuration**: Use filtering features (blacklist/whitelist)
-   responsibly to ensure appropriate content.
-8. **Web Panel Access**: Access to the Web Panel is limited to Discord users
-   with administrator permissions on servers where the Bot is active. Do not
-   share session URLs or attempt to access servers you do not administer.
+1. **Server Management**: Admins are responsible for adding and configuring the
+   Bot in their servers.
+2. **Permissions**: Give the Bot the permissions it needs: view channels, send
+   messages, embed links, attach files and manage webhooks (plus manage
+   messages to publish posts in announcement channels).
+3. **Content Compliance**: Do not use the Bot to distribute illegal content or
+   spam, or to violate Discord's Terms of Service or Community Guidelines.
+4. **Feed Sources**: Admins are responsible for the feeds they configure. The
+   Bot does not endorse or moderate third-party content.
+5. **Web Panel Access**: Access is limited to Discord users with administrator
+   permission on servers where the Bot is active. Do not try to access servers
+   you do not administer.
 
 ## 3. Third-Party Content
 
-The Bot republishes content from external sources configured by server admins
-(RSS/Atom feeds, Reddit, Bluesky, iCal feeds). The Bot operator is not
-responsible for the content, accuracy, or availability of third-party feeds.
-Server admins are responsible for the feeds they configure and should ensure
-they comply with the source's terms of service.
+The Bot republishes content from sources configured by server admins. The
+operator is not responsible for its content, accuracy or availability; admins
+should make sure their use complies with each source's terms.
 
-## 4. Data Collection and Use
+## 4. Data
 
-Data collection and processing is described in full in the [Privacy
-Policy](/privacy). By using the Bot, you consent to the data practices
-described there. Key points:
-
-- User IDs, server IDs, and channel IDs are stored for functionality.
-- Map pin locations are stored until removed by the user or on leaving the
-  server.
-- No personal data is sold or shared with third parties beyond what each
-  feature requires (Discord API, OpenStreetMap geocoding, feed sources).
-- The Web Panel uses a session cookie for authentication; no tracking cookies
-  are used.
+Data collection and use is described in the [Privacy Policy](/privacy).
 
 ## 5. Service Availability
 
-1. The Bot is provided "as is" with no guarantees of uptime or availability.
-2. Features may be temporarily unavailable due to maintenance, Discord API
-   changes, or technical issues.
-3. We reserve the right to modify or discontinue features with reasonable
-   notice.
-4. The Bot operator may terminate service to any server at any time for
-   violations of these Terms.
+1. The Bot is provided "as is", with no guarantee of uptime or availability.
+2. Features may change, pause or end, for example because of maintenance or
+   Discord API changes.
+3. The operator may stop serving any server, for instance for violations of
+   these Terms.
 
 ## 6. Prohibited Uses
 
-1. Using the Bot to violate Discord's Terms of Service or Community Guidelines.
-2. Attempting to exploit, hack, abuse, or reverse-engineer the Bot, its API
-   servers, or the Web Panel.
-3. Using the Bot for illegal activities, harassment, or distribution of
-   prohibited content.
-4. Sharing malicious or inappropriate content through configured RSS feeds or
-   map interactions.
-5. Unauthorized access to the Web Panel or internal APIs.
+1. Violating Discord's Terms of Service or Community Guidelines.
+2. Attempting to exploit, attack, abuse or gain unauthorized access to the Bot,
+   the Web Panel or their APIs.
+3. Illegal activity, harassment, or distributing prohibited content, including
+   through configured feeds or feedback.
 
 ## 7. Limitation of Liability
 
 1. The Bot is provided without warranty of any kind, express or implied.
-2. The developers and operator are not liable for any damages arising from the
-   use or inability to use the Bot or its services.
-3. Users and server admins assume all risks associated with using the Bot's
-   features, including reliance on third-party content and services.
-4. The Bot operator is not responsible for data loss, though regular
-   automated backups are maintained.
+2. The operator and the software's authors are not liable for damages arising
+   from use of, or inability to use, the Bot or Web Panel.
+3. Users and admins assume the risks of relying on third-party content and
+   services.
 
-## 8. Changes to These Terms
+## 8. Changes and Termination
 
-These Terms may be updated at any time. Changes will be posted at `/terms` on
-the Web Panel with an updated date. Continued use of the Bot after changes
-constitutes acceptance of the updated Terms.
+These Terms may change; updates are posted at `/terms` with a new date, and
+continued use means acceptance. Admins may remove the Bot at any time. When the
+Bot leaves a server, that server's data is no longer used but may remain in
+backups.
 
-## 9. Termination
+## 9. Contact
 
-Server admins may remove the Bot from their server at any time. The Bot
-operator may revoke access to the Bot or Web Panel for violations of these
-Terms. Upon bot removal from a server, that server's data (feeds, calendars,
-map pins, logs) is no longer accessible but may persist in database backups.
-
-## 10. Contact
-
-For questions about these Terms or to report violations:
-- Discord: `spa1teN`
-- Use the `/feedback` slash command in any server where the Bot is active
+- [Operator: contact, e.g. Discord username or email]
+- Use `/feedback` in any server where the Bot is active
 """
