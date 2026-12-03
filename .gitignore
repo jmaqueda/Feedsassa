@@ -30,6 +30,9 @@ cookies.txt
 docker-compose.override.yml
 .claude/settings.local.json
 
+# graphify knowledge graph (local paths, rebuilt on demand)
+graphify-out/
+
 # Editor files
 *~
 *.swp
