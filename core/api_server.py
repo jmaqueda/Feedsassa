@@ -186,6 +186,43 @@ async def handle_guild_channels(request: web.Request) -> web.Response:
     return web.json_response(data)
 
 
+async def handle_guild_admin(request: web.Request) -> web.Response:
+    """GET /api/bot/guild/{guild_id}/admin/{user_id} -> {"admin": bool}
+
+    Whether the user has administrator permission there right now (or owns the
+    server). The web panel asks on every server page and change, so a demoted
+    admin loses access within the cache time instead of keeping it until their
+    7-day session expires. Works without the members intent (REST fallback).
+    """
+    bot = request.app["bot"]
+    try:
+        guild_id = int(request.match_info["guild_id"])
+        user_id = int(request.match_info["user_id"])
+    except (ValueError, KeyError):
+        return web.json_response({"error": "invalid id"}, status=400)
+    cache_key = f"admin:{guild_id}:{user_id}"
+    data = _cache_get(cache_key)
+    if data is not None:
+        return web.json_response(data)
+    guild = bot.get_guild(guild_id)
+    if not guild:
+        return web.json_response({"error": "guild not found"}, status=404)
+    member = guild.get_member(user_id)
+    if member is None:
+        try:
+            member = await guild.fetch_member(user_id)
+        except discord.NotFound:
+            member = None
+        except Exception as exc:
+            log.warning("Admin check for user %s in guild %s failed: %r", user_id, guild_id, exc)
+            return web.json_response({"error": "lookup failed"}, status=503)
+    is_admin = bool(member and (guild.owner_id == user_id or member.guild_permissions.administrator))
+    data = {"admin": is_admin}
+    _cache_set(cache_key, data)
+    log.debug("Admin check: user %s in guild %s -> %s", user_id, guild_id, is_admin)
+    return web.json_response(data)
+
+
 async def handle_dm(request: web.Request) -> web.Response:
     """POST /api/bot/dm — send a DM to a user from the bot.
 
@@ -271,6 +308,7 @@ def create_app(bot: Any) -> web.Application:
     app.router.add_post("/api/bot/dm", handle_dm)
     app.router.add_get("/api/bot/guild/{guild_id}", handle_guild_info)
     app.router.add_get("/api/bot/guild/{guild_id}/channels", handle_guild_channels)
+    app.router.add_get("/api/bot/guild/{guild_id}/admin/{user_id}", handle_guild_admin)
 
     return app
 

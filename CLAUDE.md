@@ -71,6 +71,20 @@ from the clone as root.
   *delivery* failures (channel gone, no Manage Webhooks, nothing posted) do.
 - **No privileged intents**: `discord.Intents.default()`. DM content still
   arrives. User lookups in the API fall back to `fetch_user()`.
+- **A feed posts only inside its own server**: `bot.get_channel()` searches
+  every server, so the poller (`FeedCog._delivery_channel`) rejects a channel
+  of another server, and the panel only stores text channels of the server
+  being edited (`webapp.main._checked_channel`, via the bot API).
+- **Panel access is re-checked**: the session's server list is from login
+  (7-day cookie); every server page and change asks the bot
+  (`/api/bot/guild/{id}/admin/{user}`) whether the user is still an admin,
+  falling back to the session list only if the bot can't answer.
+- **The panel never fetches internal addresses**: `/api/validate/feed-url`
+  needs a login, allows only http(s) to public IPs and doesn't follow
+  redirects. Template values never go into inline JavaScript (use `data-`
+  attributes).
+- **Anonymous feedback stays anonymous**, in logs too: no user IDs in the
+  feedback menu's or the interaction trace's debug lines.
 
 ## Web panel Log (`bot_events`)
 

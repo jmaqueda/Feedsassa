@@ -96,7 +96,7 @@ class _SimplifiedModal(discord.ui.Modal):
             self.add_item(self.color_field)
 
     async def on_submit(self, interaction: discord.Interaction):
-        raw = self.name_field.value.strip().lstrip("@").lstrip("r/").lstrip("u/").strip()
+        raw = bare_name(self.name_field.value)
 
         if self.feed_type == "reddit_forum":
             feed_url = f"https://www.reddit.com/r/{raw}/new.rss"
@@ -115,6 +115,19 @@ class _SimplifiedModal(discord.ui.Modal):
         await interaction.response.edit_message(
             view=_PreviewLayout(self.cog, self.feed_type, feed_name, feed_url, avatar_url, raw))
 
+
+
+def bare_name(value: str) -> str:
+    """A subreddit, Reddit user or Bluesky handle without its prefix:
+    "r/rust", "/u/user123", "@name.bsky.social" -> "rust", "user123",
+    "name.bsky.social". Removes one leading prefix (not characters, which is
+    what str.lstrip("r/") did: "rust" became "st")."""
+    raw = value.strip()
+    for prefix in ("@", "/r/", "r/", "/u/", "u/"):
+        if raw.lower().startswith(prefix):
+            raw = raw[len(prefix):]
+            break
+    return raw.strip()
 
 
 async def _fetch_avatar(feed_type: str, name: str) -> Optional[str]:

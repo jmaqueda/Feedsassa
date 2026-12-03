@@ -65,6 +65,7 @@ and the bot's UI still use the original name, Tausendsassa.
   - A feed has one colour in `/feeds`, the panel and its cards.
   - Feeds created in the panel post as cards.
   - A fresh database install works (the missing unique constraint is back).
+  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs.
 
 ## Architecture
 
@@ -116,6 +117,8 @@ cp .env.example .env
 ```
 
 Fill in `.env`. It's git-ignored; keep it that way, since it holds your secrets.
+Set the variables below; everything else in `.env.example` can stay as it is
+(the optional ones, like `TEST_GUILD_ID` and `AUTHORIZED_USERS`, can stay empty).
 
 | Variable | Needed for | Value |
 |---|---|---|
@@ -160,6 +163,9 @@ upstream Tausendsassa:
 ```bash
 # Required: adds the table behind the web panel Log
 docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/002_bot_events.sql
+# Required if the database lacks it (does nothing otherwise): restores the
+# constraint the bot needs to remember what it posted
+docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/003_posted_entries_unique.sql
 # Optional: drops the map, calendar and moderation tables (back them up first, see the file)
 docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/001_drop_removed_features.sql
 ```

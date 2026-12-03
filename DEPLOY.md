@@ -125,7 +125,8 @@ sudo docker compose start bot webapp
 ### Bringing your feeds over from another machine (optional)
 On the old machine: `docker exec tausendsassa-db pg_dump -U tausendsassa -d tausendsassa --no-owner | gzip > feedsassa.sql.gz`,
 copy the file to the server, then restore it as above. A database from upstream
-Tausendsassa also needs `db/migrations/002_bot_events.sql` (see the README).
+Tausendsassa also needs `db/migrations/002_bot_events.sql` and
+`003_posted_entries_unique.sql` (see the README).
 
 ## 5. Security notes
 

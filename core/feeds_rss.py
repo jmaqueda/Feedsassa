@@ -363,6 +363,13 @@ def _create_embed(entry, feed_cfg: Dict[str, Any], guild_id: int = None) -> Dict
     thumb = find_thumbnail(entry)
     tpl = feed_cfg.get("embed_template", {})
     embed = _render_template(tpl, entry, thumb, published, guild_id)
+    if not embed.get("title"):
+        # Templates without a title (feeds created in older web panel versions
+        # stored only {"cv2": ...}) would otherwise show the feed's name on
+        # every card: use the entry's own title, when it has one.
+        entry_title = _strip_html(str(entry.get("title") or "")).strip()
+        if entry_title:
+            embed["title"] = entry_title
 
     raw_desc = entry.get("summary", "") or entry.get("description", "")
     desc = embed.get("description", "").strip()

@@ -344,11 +344,13 @@ class Tausendsassa(commands.Bot):
         """Track all component interactions for dashboard analytics."""
         try:
             if log.isEnabledFor(logging.DEBUG):
+                # No user ID: it would tie anonymous feedback (its menu and
+                # modal interactions) to the sender.
                 data = interaction.data or {}
                 log.debug(
-                    "Interaction %s %r guild=%s channel=%s user=%s message=%s",
+                    "Interaction %s %r guild=%s channel=%s message=%s",
                     interaction.type.name, data.get("custom_id") or data.get("name"),
-                    interaction.guild_id, interaction.channel_id, interaction.user.id,
+                    interaction.guild_id, interaction.channel_id,
                     interaction.message.id if interaction.message else None)
             status_reporter.bump_counter("bot", "interactions")
             if interaction.type == discord.InteractionType.component:

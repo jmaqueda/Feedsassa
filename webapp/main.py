@@ -17,14 +17,18 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import json
 import logging
 import os
 import secrets
+import socket
 import datetime as dt  # module alias: routes use "timezone" as a name
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import asyncpg
 import httpx
@@ -369,8 +373,7 @@ async def dashboard(request: Request, guild_id: int):
 
     flash = request.session.pop("flash", None)
 
-    allowed_ids = {int(g["id"]) for g in user["guilds"]}
-    if guild_id not in allowed_ids and not user["is_owner"]:
+    if not await _still_admin(guild_id, user):
         raise HTTPException(status_code=403, detail="Access denied")
 
     async with pool.acquire() as conn:
@@ -454,11 +457,31 @@ def _require_login(request: Request):
     return user
 
 
+async def _still_admin(guild_id: int, user: dict) -> bool:
+    """Whether the session user may manage this server right now.
+
+    The server list in the session comes from login and lasts 7 days, so for
+    everyone but the bot owner the bot is asked whether the user still has
+    administrator permission there (it caches answers for a minute). If the
+    bot can't answer (restarting, unreachable), the login-time list decides,
+    so a bot restart doesn't lock admins out.
+    """
+    if user.get("is_owner"):
+        return True
+    if guild_id not in {int(g["id"]) for g in user.get("guilds", [])}:
+        return False
+    answer = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/admin/{user.get('id')}")
+    if isinstance(answer, dict) and "admin" in answer:
+        return bool(answer["admin"])
+    log.warning("Couldn't confirm user %s is still an admin of guild %s; using the login-time list",
+                user.get("id"), guild_id)
+    return True
+
+
 async def _require_guild_access(request: Request, guild_id: int):
     """Return the session user or raise 401/403."""
     user = _require_login(request)
-    allowed_ids = {int(g["id"]) for g in user["guilds"]}
-    if guild_id not in allowed_ids and not user.get("is_owner"):
+    if not await _still_admin(guild_id, user):
         raise HTTPException(status_code=403, detail="Access denied")
     return user
 
@@ -486,10 +509,51 @@ async def _log_event(guild_id: int, kind: str, message: str, user: dict,
         log.warning("Couldn't record %s in the Log for guild %s: %r", kind, guild_id, exc)
 
 
-async def _channel_labels(guild_id: int) -> dict[str, str]:
-    """channel id -> '#name' from the bot API (empty if it's unreachable)."""
-    channels = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/channels") or []
-    return {str(ch["id"]): f"#{ch['name']}" for ch in channels}
+async def _guild_channels(guild_id: int) -> Optional[list]:
+    """The server's text channels from the bot API, or None if it's unreachable."""
+    channels = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/channels")
+    return channels if isinstance(channels, list) else None
+
+
+def _channel_labels(channels: Optional[list]) -> dict[str, str]:
+    """channel id -> '#name' (empty when the channels are unknown)."""
+    return {str(ch["id"]): f"#{ch['name']}" for ch in channels or []}
+
+
+def _checked_channel(channel_id: str, channels: Optional[list]) -> tuple[Optional[int], Optional[str]]:
+    """(channel ID, None) if it's a text channel of this server, else (None, why).
+
+    The bot looks a feed's channel up across every server it is in, so the
+    panel must only store channels of the server being edited; otherwise an
+    admin of one server could make the bot post into another.
+    """
+    try:
+        cid = int(str(channel_id).strip())
+    except ValueError:
+        return None, "Pick a channel for the feed. Nothing was saved."
+    if channels is None:
+        return None, "Couldn't reach the bot to check the channel. Nothing was saved; try again in a moment."
+    if str(cid) not in {str(ch["id"]) for ch in channels}:
+        return None, "That channel isn't a text channel of this server. Nothing was saved."
+    return cid, None
+
+
+def _new_feed_template(name: str, feed_url: str, color: int) -> dict:
+    """The embed template /feeds gives a new feed (core.feeds_config, which the
+    webapp can't import), as a CV2 card: the title comes from the entry."""
+    template = {
+        "title": "{title}",
+        "description": "{description}",
+        "url": "{link}",
+        "color": color,
+        "timestamp": "{published_custom}",
+        "footer": {"text": name},
+        "image": {"url": "{thumbnail}"},
+        "cv2": True,
+    }
+    if "bsky.app/profile/" in feed_url:
+        template.update(title=f"{name} just posted on Bluesky", description="{summary}")
+    return template
 
 
 def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list[str]:
@@ -542,9 +606,14 @@ async def feed_create(
     if color_value is None:
         request.session["flash"] = {"type": "error", "text": _bad_color_text(color)}
         return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-    # Same template /feeds gives a new feed: post as a Components V2 card.
-    # Without it the bot falls back to a legacy embed from an empty template.
-    template: dict = {"cv2": True, "color": color_value}
+    channels = await _guild_channels(guild_id)
+    channel, problem = _checked_channel(channel_id, channels)
+    if problem:
+        request.session["flash"] = {"type": "error", "text": problem}
+        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+    # Same template /feeds gives a new feed: a Components V2 card whose title
+    # comes from the entry.
+    template = _new_feed_template(name, feed_url, color_value)
     cats = _parse_categories(categories)
     if cats:
         template["categories"] = cats
@@ -555,14 +624,14 @@ async def feed_create(
                 color, embed_template, enabled, failure_count)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,true,0)
                RETURNING id""",
-            guild_id, name, feed_url, int(channel_id),
+            guild_id, name, feed_url, channel,
             webhook_url or None, username or None, avatar_url or None,
             color_value, json.dumps(template),
         )
-    labels = await _channel_labels(guild_id)
+    labels = _channel_labels(channels)
     await _log_event(
         guild_id, "feed_added",
-        f"Added the feed, posting to {labels.get(str(int(channel_id)), f'channel {channel_id}')}: "
+        f"Added the feed, posting to {labels.get(str(channel), f'channel {channel}')}: "
         f"{feed_url}" + (f" (only categories: {', '.join(cats)})" if cats else ""),
         user, feed_id=new_id, feed_name=name)
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
@@ -595,13 +664,24 @@ async def feed_update(
     if (color or "").strip() and color_value is None:
         request.session["flash"] = {"type": "error", "text": _bad_color_text(color)}
         return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-    new = {"name": name, "feed_url": feed_url, "channel_id": int(channel_id),
-           "webhook_url": webhook_url or None, "username": username or None,
-           "avatar_url": avatar_url or None, "color": color_value, "categories": cats}
     async with pool.acquire() as conn:
         old = await conn.fetchrow(
             "SELECT name, feed_url, channel_id, webhook_url, username, avatar_url, color, "
             "embed_template FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
+    if not old:
+        raise HTTPException(status_code=404, detail="Feed not found")
+    channels = await _guild_channels(guild_id)
+    if str(channel_id).strip() == str(old["channel_id"]):
+        channel = old["channel_id"]   # unchanged: editable even if that channel is gone
+    else:
+        channel, problem = _checked_channel(channel_id, channels)
+        if problem:
+            request.session["flash"] = {"type": "error", "text": problem}
+            return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+    new = {"name": name, "feed_url": feed_url, "channel_id": channel,
+           "webhook_url": webhook_url or None, "username": username or None,
+           "avatar_url": avatar_url or None, "color": color_value, "categories": cats}
+    async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute(
                 """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3, webhook_url=$4,
@@ -613,7 +693,7 @@ async def feed_update(
                             || jsonb_build_object('categories', $10::jsonb)
                    END
                    WHERE id=$8 AND guild_id=$9""",
-                name, feed_url, int(channel_id),
+                name, feed_url, channel,
                 webhook_url or None, username or None, avatar_url or None,
                 color_value,
                 feed_id, guild_id, cats_json,
@@ -627,11 +707,10 @@ async def feed_update(
                        WHERE id=$2 AND guild_id=$3 AND embed_template IS NOT NULL""",
                     color_value, feed_id, guild_id,
                 )
-    if old:
-        changes = _describe_feed_changes(dict(old), new, await _channel_labels(guild_id))
-        if changes:
-            await _log_event(guild_id, "feed_updated", "Changed " + "; ".join(changes) + ".",
-                             user, feed_id=feed_id, feed_name=name)
+    changes = _describe_feed_changes(dict(old), new, _channel_labels(channels))
+    if changes:
+        await _log_event(guild_id, "feed_updated", "Changed " + "; ".join(changes) + ".",
+                         user, feed_id=feed_id, feed_name=name)
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
@@ -669,9 +748,41 @@ async def feed_toggle(request: Request, guild_id: int, feed_id: int):
 
 # ── Feed URL validation ─────────────────────────────────────────────────────
 
+async def _url_problem(url: str) -> Optional[str]:
+    """Why the panel won't fetch this URL, or None if it's fine.
+
+    The panel runs next to the bot API and the database, so it only fetches
+    http(s) URLs whose host resolves to public addresses: no loopback, private
+    (Docker network included), link-local or reserved ranges.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "Only http:// and https:// URLs can be checked."
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            parts.hostname, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError, ValueError):
+        return "Host not found."
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError:
+            return "That address can't be checked."
+        if not address.is_global:
+            return "That address is inside a private network, so it isn't checked."
+    return None
+
+
 @app.post("/api/validate/feed-url")
 async def validate_feed_url(request: Request):
-    """Validate a feed URL — checks reachability and content type."""
+    """Check a feed URL for the add/edit forms: reachable, and looks like a feed.
+
+    Logged-in users only, and never inside the server's own network
+    (_url_problem). Redirects aren't followed, so a public URL can't bounce
+    the request to an internal one; a redirect still counts as reachable.
+    """
+    _require_login(request)
     try:
         body = await request.json()
     except Exception:
@@ -679,8 +790,11 @@ async def validate_feed_url(request: Request):
     url = (body.get("url") or "").strip()
     if not url:
         return JSONResponse({"valid": False, "error": "URL required"}, status_code=400)
+    problem = await _url_problem(url)
+    if problem:
+        return JSONResponse({"valid": False, "error": problem})
     try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
             resp = await client.get(url, headers={
                 "User-Agent": "Tausendsassa/1.0 (Feed Validator)",
                 "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",

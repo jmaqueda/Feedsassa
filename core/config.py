@@ -19,8 +19,9 @@ class BotConfig:
     @property
     def test_guild_id(self) -> Optional[int]:
         """Guild ID of the designated test server for early feature rollout."""
-        guild_id = os.getenv("TEST_GUILD_ID")
-        return int(guild_id) if guild_id else None
+        guild_id = (os.getenv("TEST_GUILD_ID") or "").strip()
+        # Startup validation reports a non-numeric value; don't crash on it here.
+        return int(guild_id) if guild_id.isdigit() else None
 
     @property
     def webapp_url(self) -> Optional[str]:

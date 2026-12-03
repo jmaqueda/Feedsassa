@@ -699,7 +699,9 @@ class FeedCog(commands.Cog):
         posts_made = 0
         updates_made = 0
         name = feed_cfg.get("name")
-        color = feed_cfg.get("color") or 0x3498DB
+        color = feed_cfg.get("color")
+        if color is None:  # not "or": 0 (black) is a valid colour
+            color = 0x3498DB
         if isinstance(color, str):
             color = int(color.lstrip("#"), 16)
 
@@ -991,14 +993,11 @@ class FeedCog(commands.Cog):
             for guild_id, feed_cfg, embeds in res:
                 if not embeds:
                     continue
-                channel = self.bot.get_channel(feed_cfg["channel_id"])
-                if not channel:
-                    self.log.warning(
-                        "Channel %s for feed '%s' (guild %s) not found; nothing delivered",
-                        feed_cfg["channel_id"], feed_cfg.get("name"), guild_id)
-                    await self._record_delivery_failure(
-                        guild_id, feed_cfg,
-                        f"channel {feed_cfg['channel_id']} doesn't exist or the bot can't see it")
+                channel, problem = self._delivery_channel(guild_id, feed_cfg)
+                if channel is None:
+                    self.log.warning("Feed '%s' (guild %s) not delivered: %s",
+                                     feed_cfg.get("name"), guild_id, problem)
+                    await self._record_delivery_failure(guild_id, feed_cfg, problem)
                     continue
                 if feed_cfg.get("cv2"):
                     p, u = await self._post_cv2(guild_id, feed_cfg, channel, embeds)
@@ -1024,16 +1023,26 @@ class FeedCog(commands.Cog):
             self.log.info(f"Completed: {posts_made} new posts, {updates_made} updates")
         self.log.debug("Poll cycle done in %.1fs", asyncio.get_running_loop().time() - started)
 
+    def _delivery_channel(self, guild_id: int, feed_cfg: dict):
+        """(channel, None) for the channel a feed posts to, or (None, reason).
+
+        The channel must be in the feed's own server: get_channel() searches
+        every server the bot is in, and the web panel stores whatever channel
+        ID it is sent, so without this an admin could post into other servers.
+        """
+        channel_id = feed_cfg.get("channel_id")
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return None, f"channel {channel_id} doesn't exist or the bot can't see it"
+        if getattr(getattr(channel, "guild", None), "id", None) != int(guild_id):
+            return None, f"channel {channel_id} belongs to another server"
+        return channel, None
+
     async def _post_via_bot_single(self, channel, embed, feed_cfg, name) -> Optional[discord.Message]:
         """Post single embed via bot with thread button"""
         try:
-            author_name = name
-            author_icon = feed_cfg.get("avatar_url")
-            if author_name or author_icon:
-                embed.set_author(
-                    name=author_name or discord.Embed.Empty,
-                    icon_url=author_icon or discord.Embed.Empty
-                )
+            # discord.py 2 removed Embed.Empty; None means "not set".
+            embed.set_author(name=name or "Feed", icon_url=feed_cfg.get("avatar_url") or None)
 
             view = discord.ui.View()
             view.add_item(discord.ui.Button(

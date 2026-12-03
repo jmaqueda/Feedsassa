@@ -161,7 +161,7 @@
               </button>
             </form>
             <form action="/guild/{{ guild_id }}/feeds/{{ feed.id }}/delete" method="post"
-                  onsubmit="return confirm('Delete feed {{ feed.name | e }}?')">
+                  data-confirm="Delete feed {{ feed.name }}?" onsubmit="return confirm(this.dataset.confirm)">
               <button type="submit"
                       class="text-xs px-3 py-1.5 rounded-lg badge-off hover:opacity-80 transition-colors">
                 Delete

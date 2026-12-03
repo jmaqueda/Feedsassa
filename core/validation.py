@@ -210,6 +210,10 @@ def run_full_validation() -> Dict[str, Any]:
     if user_ids:
         valid, msg = ConfigValidator.validate_user_ids(user_ids)
         add_result(valid, f"Authorized Users: {msg}")
+
+    test_guild = os.getenv("TEST_GUILD_ID", "").strip()
+    if test_guild and not test_guild.isdigit():
+        add_result(False, "Test Guild ID: must be a server ID (digits only) or empty")
     
     # Directory validation
     for dir_name in ["logs"]:
