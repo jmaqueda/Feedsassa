@@ -39,7 +39,7 @@ DISCORD_CLIENT_ID     = os.getenv("DISCORD_CLIENT_ID", "")
 DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
 WEBAPP_SECRET_KEY     = os.getenv("WEBAPP_SECRET_KEY", secrets.token_hex(32))
 WEBAPP_BASE_URL       = os.getenv("WEBAPP_BASE_URL", "http://localhost:8081").rstrip("/")
-BOT_OWNER_ID          = int(os.getenv("BOT_OWNER_ID", "485051896655249419"))
+BOT_OWNER_ID          = int(os.getenv("BOT_OWNER_ID") or 0)  # 0 = nobody has owner access
 
 DB_HOST     = os.getenv("DB_HOST", "localhost")
 DB_PORT     = int(os.getenv("DB_PORT", "5432"))

@@ -34,8 +34,11 @@ class BotConfig:
         return os.getenv("DISCORD_CLIENT_ID") or None
     
     @property
-    def owner_id(self) -> int:
-        return int(os.getenv("BOT_OWNER_ID", "485051896655249419"))
+    def owner_id(self) -> Optional[int]:
+        """Bot owner's Discord user ID. Unset -> None, and discord.py treats the
+        application's owner (Developer Portal) as the bot owner."""
+        value = os.getenv("BOT_OWNER_ID", "").strip()
+        return int(value) if value else None
     
     # Logging Configuration
     @property
@@ -79,7 +82,7 @@ class BotConfig:
     
     @property
     def authorized_users(self) -> List[int]:
-        users_str = os.getenv("AUTHORIZED_USERS", "485051896655249419,506551160354766848,703896034820096000")
+        users_str = os.getenv("AUTHORIZED_USERS", "")
         return [int(user_id.strip()) for user_id in users_str.split(",") if user_id.strip()]
     
     

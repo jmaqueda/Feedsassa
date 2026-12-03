@@ -35,7 +35,7 @@ services:
     environment:
       # Discord Configuration
       - DISCORD_TOKEN=${DISCORD_TOKEN:?Discord token required}
-      - BOT_OWNER_ID=${BOT_OWNER_ID:-485051896655249419}
+      - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
       - TEST_GUILD_ID=${TEST_GUILD_ID}
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID}
       # Database Configuration
@@ -93,7 +93,7 @@ services:
       - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET:?Discord client secret required}
       - WEBAPP_SECRET_KEY=${WEBAPP_SECRET_KEY:?Secret key required}
       - WEBAPP_BASE_URL=${WEBAPP_BASE_URL:-http://localhost:8081}
-      - BOT_OWNER_ID=${BOT_OWNER_ID:-485051896655249419}
+      - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
       - MAP_ACCESS_TOKEN=${MAP_ACCESS_TOKEN:-}
     ports:
       - "8081:8081"
