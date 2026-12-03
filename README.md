@@ -1,28 +1,13 @@
 <p align="center">
-  <img src="resources/favicon.png" width="96" alt="Tausendsassa logo">
+  <img src="resources/favicon.png" width="96" alt="Feedsassa logo">
 </p>
 
-<h1 align="center">Tausendsassa</h1>
+<h1 align="center">Feedsassa</h1>
 
 <p align="center">
-  <strong>Multi-purpose Discord bot</strong> — RSS/Reddit/Bluesky news feeds,
-  interactive map, iCal calendar sync, moderation logging, and a web
-  admin dashboard. Built with discord.py and PostgreSQL, deployed via Docker.
-</p>
-
-<p align="center">
-  <a href="https://discord.com/oauth2/authorize?client_id=1398477775828029645&permissions=537259968&scope=bot%20applications.commands">
-    <img src="https://img.shields.io/badge/Invite%20Bot-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Invite Bot">
-  </a>
-  <a href="https://discord.gg/yVNkpH6vDS">
-    <img src="https://img.shields.io/badge/Support%20Server-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Support Server">
-  </a>
-  <a href="https://tausendsassa-bot.eu">
-    <img src="https://img.shields.io/badge/Web%20Panel-4285F4?logo=googlechrome&logoColor=white&style=for-the-badge" alt="Web Panel">
-  </a>
-  <a href="https://ko-fi.com/S5J826XE6U">
-    <img src="https://img.shields.io/badge/Support%20me%20on%20Ko--fi-72a4f2?logo=kofi&logoColor=white&style=for-the-badge" alt="Support me on Ko-fi">
-  </a>
+  <strong>A self-hosted Discord bot for news feeds</strong>: RSS/Atom, Reddit and
+  Bluesky posted as rich cards, a feedback inbox with DM replies, and a web
+  admin panel. Built with discord.py and PostgreSQL, run with Docker Compose.
 </p>
 
 <p align="center">
@@ -32,128 +17,168 @@
   <img src="https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white" alt="Docker Compose">
 </p>
 
----
+Feedsassa is a trimmed fork of [Tausendsassa](https://github.com/spa1teN/Tausendsassa)
+by spa1teN, focused on news feeds. It keeps feeds, feedback and the web panel,
+and drops the map, calendar and moderation features. The code, the containers
+and the bot's UI still use the original name, Tausendsassa.
 
-**[Invite the Bot](https://discord.com/oauth2/authorize?client_id=1398477775828029645&permissions=537259968&scope=bot%20applications.commands)**
-·
-**[Web Admin Panel](https://tausendsassa-bot.eu)**
-·
-**[Support Server](https://discord.gg/yVNkpH6vDS)**
-·
-**[Support me on Ko-fi](https://ko-fi.com/S5J826XE6U)**
-·
-**[Privacy Policy](https://tausendsassa-bot.eu/privacy)**
-·
-**[Terms of Service](https://tausendsassa-bot.eu/terms)**
-
-<p align="center">
-  <a href="https://ko-fi.com/S5J826XE6U">
-    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" width="200">
-  </a>
-</p>
-
-### Features
+## Features
 
 | | |
 |---|---|
-| **News Feeds** | RSS, Atom, Reddit (subreddits & users), Bluesky — 89+ feeds across 65+ servers. Rich CV2 embeds with MediaGallery, RedGifs to GIF conversion, per-feed webhook avatars |
-| **Interactive Map** | Pinboard with Natural Earth rendering, 3D globe view, per-guild regions. Users set pins via slash commands; Discord CV2 cards with media and action buttons |
-| **Calendar** | iCal/ICS sync with automatic Discord event lifecycle (create, start, end), weekly summaries, blacklist/whitelist filtering |
-| **Moderation** | Join/leave logging, kick/ban/timeout tracking with moderator attribution, purge command, auto-join role |
-| **Feedback** | Per-server `/feedback` with subject categories, anonymous toggle, status workflow (new, important, in_progress, archived), and **DM replies** — admins answer directly from the web panel or dashboard inbox, the full user↔bot conversation (text & images) is stored and shown as a chat thread |
-| **Web Panel** | Discord OAuth2 admin dashboard at [tausendsassa-bot.eu](https://tausendsassa-bot.eu) — manage feeds, calendars, maps, moderation, and feedback across all your servers |
+| **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts. Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
+| **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is removed after 3 failed deliveries. |
+| **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel, and the conversation is kept as a thread. |
+| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, enable/disable), handle feedback, and read the **Log**. |
+| **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, removed feeds, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
 
-### Screenshots
+## Screenshots
 
 <table>
   <tr>
-    <td><strong>Feed Post (CV2)</strong></td>
-    <td><strong>Interactive Map</strong></td>
+    <td><strong>Feed post</strong></td>
+    <td><strong>Web panel</strong> (demo data)</td>
   </tr>
   <tr>
-    <td><img src="resources/screenshots/feed-post.png" width="400" alt="CV2 feed post with MediaGallery"></td>
-    <td><img src="resources/screenshots/map.png" width="400" alt="Interactive map with user pins"></td>
-  </tr>
-  <tr>
-    <td><strong>/help Command</strong></td>
-    <td><strong>Web Admin Panel</strong></td>
-  </tr>
-  <tr>
-    <td><img src="resources/screenshots/help.png" width="400" alt="/help command output"></td>
-    <td><img src="resources/screenshots/web-panel.png" width="400" alt="Web admin panel dashboard"></td>
+    <td><img src="resources/screenshots/feed-post.png" width="400" alt="Feed post: a card with the article image, Open and Feedback buttons"></td>
+    <td><img src="resources/screenshots/web-panel.png" width="400" alt="Web panel: feeds, feedback, Log and server settings"></td>
   </tr>
 </table>
 
-> **Documentation**:<br/>
-> **[DATA_INTERFACE.md](DATA_INTERFACE.md)** — API contract for dashboard consumers<br/>
-> **[CLAUDE.md](CLAUDE.md)** — detailed architecture, key invariants, and development guide
+## Commands
 
----
-### Architecture
+| Command | Who | What |
+|---|---|---|
+| `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, channel, enable/disable, remove |
+| `/feedback` | Everyone | Send feedback to the server admins and the bot owner |
+| `/help` | Everyone | Command list, with links to the source and the web panel |
+
+## Changes from Tausendsassa
+
+- **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults.
+- **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
+- **Added:** the web panel Log, a category filter field in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
+- **Fixed:**
+  - Feed card Feedback buttons work after a restart.
+  - Feeds that fail with HTTP errors count as failing.
+  - Disabled feeds stay in `/feeds`, so they can be enabled again.
+  - A feed has one colour in `/feeds`, the panel and its cards.
+  - Feeds created in the panel post as cards.
+  - A fresh database install works (the missing unique constraint is back).
+
+## Architecture
 
 ```
-cogs/           Discord cogs (slash commands, listeners)
-  feeds.py      Feed polling, posting, /feeds dashboard
-  calendar.py   iCal sync, Discord events, reminders
-  map.py        Interactive map with user pins (CV2 LayoutView)
-  moderation.py Join/leave logs, kick/ban/timeout, purge
-  help.py       /help command
-  feedback.py   /feedback command, modal, CV2 menu, DM listener
-
-core/           Business logic
-  feeds_cv2.py        CV2 LayoutView builder
-  feeds_rss.py        RSS fetch, parse, embed creation
-  feeds_thumbnails.py Image extraction (Bluesky, OG images)
-  media_downloader.py RedGifs API + GIF conversion
-  map_storage.py      Map image cache management
-  api_server.py       Internal API (port 8090)
-
-db/             PostgreSQL via asyncpg, repository pattern
-webapp/         FastAPI admin panel (Discord OAuth2)
-resources/      Static assets (favicon, screenshots)
+bot.py              Startup, logging, intents, cog loading
+cogs/
+  feeds.py          Feed polling and posting, health, Log events
+  feedback.py       /feedback, feed card Feedback button, DM listener
+  help.py           /help
+core/
+  feeds_rss.py      Fetching, parsing, posting decisions, category filter
+  feeds_cv2.py      Components V2 card builder
+  feeds_dashboard.py, feeds_add.py   /feeds dashboard and add flow
+  feeds_video.py, feeds_thumbnails.py   YouTube/X follow-ups, images
+  feed_events.py    Web panel Log entries
+  api_server.py     Internal API for the web panel (port 8090, not published)
+db/
+  schema.sql        Fresh-install schema
+  migrations/       Upgrades for databases created from the upstream schema
+  repositories/     Query classes per table
+webapp/             FastAPI web panel (Discord OAuth2)
+tests/              Standalone test scripts
 ```
-### Container
+
 | Container | Role | Port |
-|:---|---:|:---|
-| `tausendsassa-bot` | Discord bot + internal API | :8090 (internal) |
-| `tausendsassa-db-browser` | Dashboard API + feedback CRUD | :8080 (internal) |
-| `tausendsassa-webapp` | FastAPI admin panel | :8081 (published, proxied) |
-| `tausendsassa-db` | PostgreSQL 16 | --- |
+|:---|:---|:---|
+| `tausendsassa-bot` | Discord bot and internal API | 8090 (internal only) |
+| `tausendsassa-webapp` | Web panel | 8081 (published) |
+| `tausendsassa-db` | PostgreSQL 16 | none |
 
----
 ## Setup
-### Prerequisites:
-> - Docker and Docker Compose
-> - A [Discord Bot Application](https://discord.com/developers/applications) with token
-> - (Optional) Discord OAuth2 client for the web panel
 
-### 1. Clone the repo and configure environment:
+### Prerequisites
+
+- Docker with Docker Compose
+- A [Discord application](https://discord.com/developers/applications) with a bot. No privileged intents are needed.
+
+### 1. Configure
+
 ```bash
-git clone https://github.com/spa1teN/Tausendsassa.git
-cd Tausendsassa
+git clone https://github.com/jmaqueda/Feedsassa.git
+cd Feedsassa
 cp .env.example .env
 ```
-<sup>*in `.env` — set `DISCORD_TOKEN` and `DB_PASSWORD` at minimum* </sup>
-### 2. Start all services and check health:
+
+Fill in `.env`. It's git-ignored; keep it that way, since it holds your secrets.
+
+| Variable | Needed for | Value |
+|---|---|---|
+| `DISCORD_TOKEN` | Bot | Bot token (Developer Portal → Bot) |
+| `DB_PASSWORD` | Bot, panel, database | Any strong password |
+| `BOT_OWNER_ID` | Bot, panel | Your Discord user ID |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Panel | Developer Portal → OAuth2 |
+| `WEBAPP_SECRET_KEY` | Panel | `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `WEBAPP_BASE_URL` | Panel | Public URL of the panel, default `http://localhost:8081` |
+| `WEBAPP_URL` | Optional | Shows a "Webapp" button in `/help` |
+| `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs |
+
+In the Developer Portal, under **OAuth2 → Redirects**, add `<WEBAPP_BASE_URL>/auth/callback`
+(for example `http://localhost:8081/auth/callback`).
+
+Compose checks the panel's variables even when you start only the bot. If you
+don't run the panel, set them to any placeholder.
+
+### 2. Start
+
 ```bash
 docker compose up -d
-docker compose logs bot --tail 20
-curl -s http://localhost:8081/  # should return 307 (redirect to /login)
+docker compose logs bot --tail 30
 ```
 
-### Required Bot Permissions
+Invite the bot with the permissions below, then open the panel at
+`WEBAPP_BASE_URL` and log in with Discord.
 
-- **Send Messages** & **Embed Links** — feed posts and embeds
-- **Manage Webhooks** — per-feed webhook posting
-- **Attach Files** — map images, feed media, GIFs
-- **Create Events** — calendar to Discord event sync
-- **Read Message History** — map message editing
-- **Use External Emojis** — feed formatting
+### Bot permissions
 
-## License
+View Channels, Send Messages, Embed Links, Attach Files and Manage Webhooks.
+Add Manage Messages if a feed should publish its posts in an announcement
+channel (crosspost).
 
-MIT © [spa1teN](https://github.com/spa1teN)
+### Upgrading a Tausendsassa database
 
-The bot's [Privacy Policy](https://tausendsassa-bot.eu/privacy) and
-[Terms of Service](https://tausendsassa-bot.eu/terms) apply to all
-users of the hosted instance.
+A new install gets the right schema automatically. For a database created by
+upstream Tausendsassa:
+
+```bash
+# Required: adds the table behind the web panel Log
+docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/002_bot_events.sql
+# Optional: drops the map, calendar and moderation tables (back them up first, see the file)
+docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/001_drop_removed_features.sql
+```
+
+## Tests
+
+The tests are standalone scripts that take the repository path. Run them in the bot image:
+
+```bash
+docker compose build bot
+for t in tests/test_*.py; do
+  docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=dummy.dummy.dummy \
+    tausendsassa-bot python "$t" /src
+done
+```
+
+## Credits and license
+
+Feedsassa is based on [Tausendsassa](https://github.com/spa1teN/Tausendsassa) by
+[spa1teN](https://github.com/spa1teN), and is released under the same
+[MIT License](LICENSE), which keeps the original copyright notice.
+
+If you'd like to support the original creator of the bot, they're on
+[Ko-fi](https://ko-fi.com/S5J826XE6U). Donations there go to spa1teN, not to
+this fork.
+
+Running a public instance? The web panel's privacy policy and terms
+(`webapp/legal.py`) are a draft with placeholders for your contact details,
+hosting location and backups. Fill them in before inviting others.

@@ -9,18 +9,17 @@
 
 ## Which area does this touch?
 - [ ] Feeds (RSS/Reddit/Bluesky)
-- [ ] Map & Pins
-- [ ] Calendar
-- [ ] Moderation
 - [ ] Feedback
 - [ ] Web Panel / API
-- [ ] Database
+- [ ] Log (bot_events)
+- [ ] Database (schema or migration)
 - [ ] Infrastructure (Docker, config)
 
 ## Testing
-<!-- How did you test this? E.g. ran smoke test, tested in test guild -->
+<!-- How did you test this? E.g. ran tests/test_*.py, tried it in a test server -->
 
 ## Checklist
-- [ ] Smoke test passes
-- [ ] No new lint warnings
-- [ ] Related documentation updated (CLAUDE.md, README, etc.)
+- [ ] `tests/test_*.py` pass (see README → Tests)
+- [ ] Schema changes come with a migration in `db/migrations/`
+- [ ] No secrets in the diff (`.env`, tokens, webhook URLs)
+- [ ] Related documentation updated (README, CLAUDE.md)

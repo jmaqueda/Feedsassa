@@ -1,14 +1,12 @@
 # core/status_reporter.py
 """
-Status/health snapshot for Tausendsassa's live bot process.
+Status/health snapshot for the live bot process.
 
-The db-browser's /api/dashboard endpoint has no access to the running
-discord.py client (separate container, DB-only access), so gateway
-connection status and loaded cogs can't be derived there. This module
-writes a small data/status.json from the bot process itself — the
-dashboard reads it directly (read-only volume mount), mirroring the
-pattern already used by RoaringBot (including rolling-window counters
-and event logs, e.g. for the log-error graph).
+Writes a small data/status.json from the bot process itself: gateway
+connection status, loaded cogs, rolling-window counters and recent
+warnings/errors. Nothing in this fork reads it yet; upstream's external
+ops dashboard (and its db-browser service) did. It is kept as a cheap
+health snapshot for operators (e.g. `cat data/status.json`).
 """
 import json
 import logging

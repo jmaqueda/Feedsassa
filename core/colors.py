@@ -1,6 +1,7 @@
 """
 Unified color utility for consistent color handling across the bot.
-Supports string names, RGB tuples, and HEX values for both map and feed customization.
+Supports string names, RGB tuples, and HEX values for feed colours. Also copied
+into the web panel image (Dockerfile.webapp), so keep it dependency-free.
 """
 
 import re
@@ -9,7 +10,7 @@ from typing import Union, Tuple, Optional
 class ColorUtil:
     """Utility class for color conversion and validation."""
     
-    # Extended color dictionary combining map and feed colors
+    # Colour names accepted for feeds (the web panel previews these too)
     COLOR_DICTIONARY = {
         # Basic colors
         'red': ('#FF0000', (255, 0, 0)),

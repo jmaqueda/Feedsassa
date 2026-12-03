@@ -1,179 +1,144 @@
-# Tausendsassa — Discord Bot
+# Feedsassa (code name: Tausendsassa) — Discord news-feed bot
 
-Multi-server Discord bot (discord.py 2.7.1) with RSS/Reddit/Bluesky feed polling, iCal calendar integration, world-map pin board, and moderation logging. Posts via Discord Components V2 (CV2) LayoutView messages through webhooks.
+A fork of [spa1teN/Tausendsassa](https://github.com/spa1teN/Tausendsassa)
+trimmed to **news feeds, feedback and the web panel** (map, calendar and
+moderation removed). discord.py 2.7.1, PostgreSQL 16 via asyncpg, FastAPI web
+panel, Docker Compose. Code, containers and UI still say "Tausendsassa".
 
-## Features
+`upstream` (spa1teN) has pushing disabled; `origin` is jmaqueda/Feedsassa.
 
-### Map CV2 Cards
-Maps use **discord.ui.LayoutView** with Container-based CV2 rendering:
-- TextDisplay (guild name, pin count, region, timestamp)
-- MediaGallery (rendered map image as `attachment://map.png`)
-- Separator + ActionRow with Pin, 3D View (link), and Feedback buttons
-- `/map` slash command for admins to configure, users to set pins
-- Temporary apology card — deployed to all live maps, 24h auto-expiry via `cogs/map_data/.apology_expiry`
-
-### Feedback System (`cogs/feedback.py`)
-`/feedback` slash command and map CV2 Feedback button:
-- Ephemeral CV2 menu: subject Select (Feeds/Map/Moderation/Calendar/Proposals/Other), anonymous toggle, "Write Message" button
-- Message-only modal (subject + anonymity pre-set from menu)
-- On submit: CV2 menu dismissed via `delete_original_response()`, ephemeral "✅ Feedback sent!" confirmation
-- Stored in `feedback` table (PostgreSQL) with status tracking (new/important/in_progress/archived)
-- **DM conversation thread** (`feedback_messages` table): admins reply to non-anonymous senders via `POST /api/bot/dm` (webapp "Reply DM" form + dashboard inbox). Outgoing DMs are persisted as `direction='out'`; a DM `on_message` listener records user replies as `direction='in'` (only users with an existing feedback entry; first image attachment ≤5 MB stored as BYTEA). Dashboard inbox shows a WhatsApp-style messenger (chat list + conversation pane, unread message counters, live append on refresh).
-
-### RedGifs → GIF in CV2 Feeds
-RedGifs links in RSS feeds are resolved via RedGifs API v2 (temporary auth token):
-- Downloads HD MP4, converts to animated GIF via ffmpeg (palette-based, 10fps, 480px)
-- GIF attached as `attachment://redgifs.gif` and shown in MediaGallery
-- Falls back to MP4 attachment if conversion fails, poster JPG if download fails
-- Gated to guild `694270970558546051` (cookie-whitelisted private server)
-- `_raw_description` field preserved through HTML cleaning for URL extraction
-
-### Dashboard & Data Interface
-FastAPI admin panel at `https://tausendsassa-bot.eu`:
-- Cookie status chip (green/yellow/red, click-to-upload modal); gated to guild `694270970558546051`
-- Moderation chart + stats box
-- Feedback inbox tab with status workflow (new → important → in_progress → archived)
-- CV2 posting toggle per feed
-
-**Data interface** (`/api/dashboard` + separate endpoints):
-| Source | URL | Provides |
-|---|---|---|
-| `db_browser:8080` | `/api/dashboard` | Aggregate stats: feeds, maps, calendars, moderation, feedback counts, analytics |
-| `db_browser:8080` | `/api/feedback` | CRUD: list (incl. `unread_messages`/`last_message_at`/`last_message`), messages, user conversation, image, read-messages, status, admin_note, unread-count, unread-messages |
-| `bot:8090` | `/api/bot/*` | Discord-dependent: bot avatar, user name/avatar, DM send (`/api/bot/dm`), guild channels/roles/webhooks |
-
-See [`DATA_INTERFACE.md`](DATA_INTERFACE.md) for the full schema.
-
-### Webapp UI
-FastAPI admin panel at `https://tausendsassa-bot.eu` (Discord OAuth2):
-- Dark theme with radial Discord-blue glow (`base.html`), sticky blurred nav with favicon, `now` template global for the © year
-- **Stat tiles** (`webapp/tailwind/input.css`): `.stat-tile` / `.stat-value` / `.stat-label` components — used for the moderation stats box
-- **Pins-by-country** bars use single-hue sequential encoding (opacity = magnitude, `#5865F2`), not a cycling rainbow (`dashboard.html`, `region-density.html`)
-- **Ko-fi** widget in the footer and map popout (scaled 2.0× via `.ctl-kofi .btn-container`, flex-centered so it can't overflow off-center); homepage (`casparsadenius.de`) + GitHub links in footer
-- Legal pages (`/privacy`, `/terms`) render embedded markdown via `_simple_md_to_html` (H1/H2/H3, bold, links, UL/OL)
-
-### Map Webapp Controls Popout (`webapp/templates/map.html`)
-Hideable Controls panel (top-right) replacing the old `#proj-btn`:
-- 2D/3D segmented switch (globe/mercator projection + sky atmosphere)
-- Overlays: Borders/Labels toggles — `discoverLayers()` on `style.load` finds `admin`/`boundary` and `label`/`place`/`road` symbol layers, so the toggles survive style swaps
-- Ko-fi button; the whole panel is `zoom: 0.65` (touch-sized base sizes, uniformly shrunk)
-
-## Architecture
+## Layout
 
 ```
-cogs/           Discord cogs (slash commands, listeners)
-  feeds.py      Feed polling, posting, /feeds dashboard
-  calendar.py   iCal sync, Discord events, reminders
-  map.py        World map with user pins (CV2 LayoutView)
-  moderation.py Join/leave logs, kick/ban/timeout, purge
-  help.py       /help command
-  feedback.py   /feedback command, modal, CV2 menu, DM on_message listener
-core/           Business logic
-  api_server.py      Internal API (port 8090) — bot avatar, user/guild lookups, DM send (/api/bot/dm), channel/role/webhook listing for dashboard dropdowns
-  feeds_cv2.py       CV2 LayoutView builder, Reddit gallery resolution (cookie-based JSON API)
-  feeds_add.py       Feed creation UI (type selector, preview)
-  feeds_rss.py       RSS fetch, parse, embed creation (preserves _raw_description)
-  feeds_thumbnails.py  Image extraction (Bluesky API, OG images)
-  feeds_dashboard.py   /feeds CV2 management interface
-  feeds_config.py      Feed color presets, Bluesky detection
-  media_downloader.py  RedGifs API + GIF conversion, Reddit gallery resolution
-  feedback_menu.py     CV2 subject/anonymity selector
-  config.py           Central config (env vars)
-  cache_manager.py    LRU + file cache
-  http_client.py      aiohttp session pool
-
-db/             PostgreSQL via asyncpg, repository pattern
-  schema.sql          Tables: feeds, calendars, map_settings, posted_entries (media_count), feedback, feedback_messages, moderation_log
-  repositories/       Per-table query classes including feedback_repository.py
-
-webapp/         FastAPI admin panel (Discord OAuth2)
-scripts/        Backfill/migration/health-check scripts
-```
-## Feed Posting
-
-All 89 feeds use **CV2 LayoutView** (flag `cv2: true` in `embed_template` JSONB).
-
-**Layout:**
-```
-## [Title](url)           ← emoji-stripped, clickable
--# <t:unix:f>              ← dynamic timestamp (user's timezone)
-Description text...        ← ≤800 chars, Reddit boilerplate stripped
-[MediaGallery]             ← images (SVGs filtered, RedGifs → GIF attachment)
-─────────────────
-[Open]                     ← link button
+bot.py                 startup, logging (LOG_LEVEL), default intents, cog list
+cogs/feeds.py          FeedCog: poll loop, posting (CV2 + legacy embeds), health,
+                       webhooks, feed CRUD used by /feeds, Log events
+cogs/feedback.py       /feedback, FeedCardFeedbackButton registration, DM listener
+cogs/help.py           /help (body from resources/commands.md)
+core/feeds_rss.py      fetch (conditional GET), parse, per-guild posting decision,
+                       category filter, templates
+core/feeds_cv2.py      CV2 LayoutView card builder, gallery/image helpers
+core/feeds_dashboard.py, core/feeds_add.py   /feeds dashboard, edit/categories
+                       modals, add flow
+core/feeds_video.py    YouTube / X follow-up detection
+core/feeds_thumbnails.py   og:image and feed image extraction
+core/feedback_menu.py  feedback menu + FeedCardFeedbackButton (DynamicItem)
+core/feed_events.py    web panel Log recording + change descriptions
+core/api_server.py     internal aiohttp API :8090 for the web panel
+core/colors.py         colour parser (names / "R, G, B" / hex); also copied
+                       into the webapp image
+db/schema.sql          fresh-install schema (12 tables)
+db/migrations/         001 drop removed-feature tables (optional), 002 bot_events
+db/repositories/       per-table query classes (feeds, feedback, events, ...)
+webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
+                       Log card, legal pages (webapp/legal.py)
+tests/                 standalone scripts: python tests/test_x.py <repo>
 ```
 
-**Per-type handling:**
-- **RSS/Atom**: Standard feed parsing, thumbnail from OpenGraph/media tags
-- **Reddit**: `/new.rss` for chronological posts, `i.redd.it` full-res images
-- **Reddit gallery**: Cookie-authenticated Reddit JSON API (no browser needed)
-- **Bluesky**: `get_image_urls()` for all post images, template for static titles
-- **BBC**: `/976/` upscaled CDN images
-- **RedGifs**: API v2 → ffmpeg GIF conversion → `attachment://` in MediaGallery (guild `694270970558546051` only)
-- **Anime News Network**: RSS has no images; og:image lives behind Cloudflare, which Discord's media proxy can't pass (broken tile). Hosts in `feeds_cv2.ATTACH_IMAGE_HOSTS` are downloaded by the bot (crop600x315 → crop1200x630) and uploaded as `attachment://feed_image.*`; on failure the image is dropped. Edits re-upload the attachment.
-- **Placeholder og:images** (`feeds_thumbnails._is_placeholder_og_image`): og:images declared <200px or with `favicon`/`apple-touch-icon` in the path are ignored so the feed's own `media:thumbnail` etc. is used — e.g. Crunchyroll News (JS app) serves its 96x96 favicon as og:image on every article; the real image is in the RSS `media:thumbnail` (storyblok).
-- **YouTube videos** (`core/feeds_video.py`): CV2/embeds can't play video, so a bare-URL message follows the card (new posts only; crossposted too). Found in: entry link → entry text/media tags → embedded player on the article page (`<iframe>` src/data-src incl. wrappers like Anime Corner's `?yt_embed=ID`, `lite-youtube`, WP Rocket; plain links ignored) recorded during the og:image fetch → Crunchyroll stories API (`cr-news-api-service…/stories?slug=`, JS-only pages). YouTube channel feeds (`youtube.com/feeds/`) post the player alone; when an entry's link IS the video (LiveChart) the card keeps the headline but drops its image.
-- **X/Twitter posts**: entry links to `x.com|twitter.com/<user>/status/<id>` get the same card + follow-up, with the follow-up rewritten to FxEmbed (`feeds_video.X_FIX_DOMAIN = "fixupx.com"`, the same swap seriaati/embed-fixer uses) for full images/playable video. The card's Open button keeps the real x.com link; no og fetch to x.com.
+## Key invariants
 
-**Category filter:** `embed_template["categories"]` (list or comma string, case-insensitive) limits a feed to entries whose `<category>` matches any listed value — e.g. ANN `["Anime", "Manga"]`. Applied before the `max_items` slice. Set via `/feeds` → Manage → 🏷️ Categories; the Edit modal preserves it (and the `cv2` flag) when rebuilding the template.
+- **CV2 cards**: all new feeds get `embed_template = {"cv2": true, ...}`
+  (`FeedCog.add_feed`, and the panel's create route). Without a template the
+  bot falls back to a legacy embed from an empty template.
+- **One colour per feed**: the effective colour is the `color` column, else
+  `embed_template.color`, else `0x3498DB` (`FeedCog._feed_to_dict`,
+  `feeds_dashboard._feed_color`, `webapp.main.feed_color`). Writers keep both
+  in sync: add/update in the cog copy the template colour into the column; the
+  panel writes the column and the template's colour key.
+- **Category filter**: `embed_template.categories` (list, or comma string),
+  case-insensitive, applied before `max_items`. Rebuilding a template (Edit
+  modal) must keep `cv2` and `categories`; the panel changes only the
+  `categories` key in SQL.
+- **Disabled feeds stay cached**: the cog loads feeds with
+  `get_guild_feeds(..., enabled_only=False)`; the poll loop skips disabled
+  feeds itself. (The repository's default is enabled-only.)
+- **Feed card Feedback button** is a `DynamicItem` matching
+  `feed_cv2_feedback:<guild_id>`, registered once in `FeedbackCog.cog_load`, so
+  it works on cards posted before a restart and cards hold no per-message view.
+- **Health**: a fetch that returns nothing (HTTP error, unparseable body,
+  network error) counts as a failed poll; the reason is in
+  `feeds_rss.last_fetch_error`. In-memory failure counts start from
+  `feeds.failure_count`. Fetch failures never delete a feed; 3 consecutive
+  *delivery* failures (channel gone, no Manage Webhooks, nothing posted) do.
+- **No privileged intents**: `discord.Intents.default()`. DM content still
+  arrives. User lookups in the API fall back to `fetch_user()`.
 
-Posts via webhook with per-feed `username`/`avatar_url`.
+## Web panel Log (`bot_events`)
 
-## Feed Creation UI (`/feeds`)
+One table, written by the bot (`core/feed_events.record`) and the panel
+(`webapp.main._log_event`); each row has guild, feed (id + name), level
+(info/warning/error), kind, message, actor (id, name) and source
+(bot/discord/panel). Kinds: `fetch_failing`, `fetch_recovered`,
+`delivery_failed`, `feed_auto_deleted`, `post_failed`, `read_failed`,
+`publish_failed`, `video_failed`, `webhook_created`, `feed_added`,
+`feed_updated`, `feed_enabled`, `feed_disabled`, `feed_deleted`,
+`feedback_updated`, `feedback_replied`.
 
-| Type | Input | Auto-filled |
-|---|---|---|
-| RSS/Atom | Full URL | — |
-| Reddit Forum | Subreddit name | `r/{name}`, `/new.rss`, color |
-| Reddit User | Username | `u/{name}`, `/new.rss`, color |
-| Bluesky | Handle | `@{name}`, avatar (AT Protocol API) |
+- Recording never raises; without the table the bot warns once and stops.
+- Panel entries are written after the change on their own connection.
+- Never put webhook URLs in messages (they contain a token); a save that
+  changes nothing writes nothing. Entries older than 30 days are pruned weekly.
+- `/feeds` actions pass `actor=interaction.user` to `add_feed` /
+  `update_feed` / `remove_feed`.
 
-Flow: type → modal → preview webhook → confirm. All new feeds get `cv2: true`.
+## Feed posting
 
-## Reddit Gallery Resolution (cookie-based)
+Card layout: `## [title](url)`, byline with a dynamic timestamp, description
+(≤800 chars, boilerplate stripped), MediaGallery, then Open + Feedback buttons.
+Posted through a per-channel webhook with the feed's name and avatar; falls back
+to the bot user if webhooks are denied.
 
-Gallery images from Reddit posts are resolved via the **Reddit JSON API**
-(`reddit.com/comments/{id}.json`) authenticated with the browser cookie from
-`cookies.txt`. This is a lightweight HTTP GET — no headless browser.
+- **RSS/Atom**: thumbnail from OpenGraph or media tags.
+- **Reddit**: `/new.rss`; `i.redd.it` full-res images; galleries via the Reddit
+  JSON API with the cookie in `COOKIES_PATH` if present.
+- **Bluesky**: `get_image_urls()` for all post images.
+- **BBC**: `/976/` upscaled CDN images.
+- **Anime News Network**: og:image is behind Cloudflare, so hosts in
+  `feeds_cv2.ATTACH_IMAGE_HOSTS` are downloaded and uploaded as attachments
+  (dropped on failure).
+- **Placeholder og:images** (<200px, favicon/apple-touch-icon paths) are ignored
+  in favour of the feed's own `media:thumbnail` (e.g. Crunchyroll News).
+- **YouTube**: a bare-URL follow-up after the card (new posts only); found via
+  the entry, embedded players on the article page, or the Crunchyroll stories
+  API. YouTube channel feeds post the player alone.
+- **X/Twitter**: links to x.com/twitter.com status get a FxEmbed follow-up
+  (`feeds_video.X_FIX_DOMAIN`).
+- **RedGifs** handling exists but is gated to the upstream developer's guild and
+  needs ffmpeg, which the image no longer installs; inactive in this fork.
 
 ## Configuration
 
-See `.env.example` for all options. Key ones:
+See `.env.example`. Required: `DISCORD_TOKEN`, `DB_PASSWORD`, `BOT_OWNER_ID`;
+for the panel `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `WEBAPP_SECRET_KEY`,
+`WEBAPP_BASE_URL` (OAuth redirect `<WEBAPP_BASE_URL>/auth/callback`). Compose
+interpolates every service, so panel variables need placeholders even when only
+the bot runs. `LOG_LEVEL=DEBUG` turns on debug logs for the bot's own loggers
+(`tausendsassa.*`, `core.*`); discord.py and aiohttp stay at INFO.
 
-| Variable | Purpose |
-|---|---|
-| `DISCORD_TOKEN` | Bot token |
-| `DB_PASSWORD` | PostgreSQL password |
-| `COOKIES_PATH` | Reddit cookies file for gallery/API auth (default `/app/data/cookies.txt`) |
-| `RSS_POLL_INTERVAL_MINUTES` | Poll frequency (default 1.0) |
+`.env` is git-ignored and must never be committed.
 
-## Database
+## Testing
 
-| Table | Purpose |
-|---|---|
-| `feeds` | Feed configurations per guild |
-| `map_settings` | Map region, pin data, message_id per guild |
-| `posted_entries` | Posted feed entries with `media_count` tracking |
-| `feedback` | User feedback with `status`, `read`, `admin_note` columns |
-| `feedback_messages` | DM conversation thread: `direction` (in/out), content, optional image (BYTEA), `read` flag (unread only tracked for 'in') |
-| `moderation_log` | Join/leave, kick/ban/timeout events — guild row auto-ensured on write (prevents FK errors for events on unregistered/removed guilds) |
+```bash
+docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=dummy.dummy.dummy \
+  tausendsassa-bot python tests/test_events.py /src
+```
 
-## Data Interface
+`test_ann.py` (category filter, ANN images, /feeds modals), `test_cr.py`
+(placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting),
+`test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours).
+Panel routes can be exercised with Starlette's TestClient and a session cookie
+signed with `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)`; use a throwaway
+database for anything that writes.
 
-Two internal API servers serve the external dashboard:
+## Known limitations
 
-| Container | Port | Provides |
-|---|---|---|
-| `db-browser` | 8080 | `/api/dashboard` (aggregate), `/api/feedback` (CRUD incl. messages/conversation/image/unread-messages/read-messages), `/api/cookies/status` |
-| `bot` | 8090 | `/api/bot/avatar`, `/api/bot/user/{id}`, `/api/bot/users?ids=`, `/api/bot/dm`, `/api/bot/guild/{id}`, `/api/bot/guild/{id}/channels`, `/api/bot/guild/{id}/voice-channels`, `/api/bot/guild/{id}/roles`, `/api/bot/guild/{id}/webhooks` |
-
-Full schema documented in [`DATA_INTERFACE.md`](DATA_INTERFACE.md).
-
-## Known Limitations
-
-- **Reddit JSON API** blocked from datacenter IPs without cookies — `cookies.txt` with `reddit_session` required for gallery resolution
-- **Queer.de** feed: Latin-1 encoding, not UTF-8
-- **Helsinki Times**: HTTP 202 (not a real RSS response)
-- **CV2 button alignment**: Single buttons in ActionRows are always left-aligned; Discord has no alignment API
-- **CV2 Container limit**: 5 items per container
-- **Stale map channels**: Channels deleted or bot lacks permissions → auto-cleaned on restart (404 = clear refs, 403 = skip)
+- Reddit's JSON API is blocked from datacenter IPs without a `reddit_session`
+  cookie, so galleries need `cookies.txt`.
+- Feeds feedparser flags as malformed ("bozo"), such as Latin-1 feeds, are
+  rejected and count as failing.
+- The panel's Timezone and Feed monitor channel settings are stored but not used
+  by the bot.
+- The panel serves FastAPI's `/docs` and `/openapi.json`.
+- Single buttons in a CV2 ActionRow are always left-aligned; containers allow
+  5 items.
