@@ -67,38 +67,12 @@ services:
       - COOKIES_PATH=${COOKIES_PATH:-/app/data/cookies.txt}
     volumes:
       - ./logs:/app/logs                     # Log files
-      - ./data:/app/data                     # Status snapshot for dashboard (see DATA_INTERFACE.md)
+      - ./data:/app/data                     # status.json snapshot, cookies.txt, file cache
     expose:
       - "8090"
     networks:
       - tausendsassa-network
 
-  # Database Browser (read-only web interface)
-  db-browser:
-    build:
-      context: .
-      dockerfile: Dockerfile.browser
-    container_name: tausendsassa-db-browser
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_NAME=${DB_NAME:-tausendsassa}
-      - DB_USER=${DB_USER:-tausendsassa}
-      - DB_PASSWORD=${DB_PASSWORD:?Database password required}
-      - DISCORD_TOKEN=${DISCORD_TOKEN}
-      - COOKIES_PATH=${COOKIES_PATH:-/app/data/cookies.txt}
-    volumes:
-      - ./logs:/app/logs:ro                  # Log viewer (read-only)
-      - ./cogs/map_data:/app/cogs/map_data   # Map images + avatar cache (writable)
-      - ./resources:/app/resources:ro        # Favicon (read-only)
-      - ./backups:/app/backups:ro            # Backup freshness check (read-only)
-      - ./data:/app/data                     # Shared data (cookies.txt, status.json)
-    networks:
-      - tausendsassa-network
   # Web Admin Panel (Discord OAuth2 + guild settings)
   webapp:
     build:

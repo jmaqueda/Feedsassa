@@ -1,7 +1,8 @@
 """Lightweight aiohttp API server for Dashboard user/bot lookups.
 
 Shares the bot's asyncio event loop. Exposes Discord-dependent endpoints
-that db_browser (separate container) cannot serve. See DATA_INTERFACE.md.
+(channels, roles, user names, DM send) that the web panel can't serve from
+the database alone.
 """
 
 from __future__ import annotations
