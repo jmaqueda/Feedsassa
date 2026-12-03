@@ -211,18 +211,3 @@ CREATE TABLE IF NOT EXISTS bot_events (
 CREATE INDEX IF NOT EXISTS idx_bot_events_guild ON bot_events(guild_id, created_at DESC);
 COMMENT ON TABLE bot_events IS 'Per-guild feed problems and admin changes shown in the web panel Log';
 
--- Analytics: page views and interactions, low-cardinality daily rollup
-CREATE TABLE IF NOT EXISTS analytics (
-    id              BIGSERIAL PRIMARY KEY,
-    event_type      VARCHAR(64) NOT NULL,       -- 'page_view', 'slash_command', 'component_interaction', 'api_call'
-    guild_id        BIGINT,                     -- NULL = global / not-guild-specific
-    source          VARCHAR(32) NOT NULL DEFAULT 'web',  -- 'web', 'bot', 'api'
-    count           INTEGER NOT NULL DEFAULT 1,
-    day             DATE NOT NULL DEFAULT CURRENT_DATE,
-    hour            SMALLINT NOT NULL DEFAULT EXTRACT(HOUR FROM NOW()),
-    created_at      TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    UNIQUE(event_type, guild_id, source, day, hour)
-);
-CREATE INDEX IF NOT EXISTS idx_analytics_day ON analytics(day);
-CREATE INDEX IF NOT EXISTS idx_analytics_event ON analytics(event_type, day);
-COMMENT ON TABLE analytics IS 'Rolling analytics counters for dashboard metrics';

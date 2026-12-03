@@ -22,7 +22,7 @@ operator named in Section 10, not by the authors of that software.
 - **Discord User IDs**: For Web Panel login, feedback senders who are not
   anonymous, and the admin who made a change (see "Activity Log" below).
 - **Interaction Data**: Slash commands, button clicks and other component
-  interactions, needed to respond to them and counted for analytics.
+  interactions, needed to respond to them. They are not stored.
 
 ### Data Provided by Server Admins
 - **Feed Settings**: Feed URLs, target channels, category filters, colours,
@@ -54,8 +54,6 @@ operator named in Section 10, not by the authors of that software.
 - **Log Files**: Error and operational logs of the Bot and Web Panel.
 - **Cache Data**: HTTP caching for feed requests (ETag, Last-Modified) and
   cached webhook details, managed automatically.
-- **Analytics**: Hourly counts of page views, slash commands and component
-  interactions. No per-user analytics are stored.
 
 ## 2. How We Use Information
 
@@ -89,7 +87,6 @@ as each feature requires (Section 4).
 - **Activity Log**: Entries are deleted after 30 days.
 - **Posted-Entry Records** (to avoid posting duplicates): Pruned automatically.
 - **Log Files and Cache**: Rotated or cleaned up automatically.
-- **Analytics**: Hourly aggregate counts, kept indefinitely.
 
 ## 4. Third-Party Services
 

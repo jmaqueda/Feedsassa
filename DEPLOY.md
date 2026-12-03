@@ -128,6 +128,11 @@ copy the file to the server, then restore it as above. A database from upstream
 Tausendsassa also needs `db/migrations/002_bot_events.sql` and
 `003_posted_entries_unique.sql` (see the README).
 
+### After updating from an older version
+An install from before migration 004 should run it once (it clears webhook URLs
+typed into an old panel field and drops an unused table):
+`sudo docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < ~/feedsassa/db/migrations/004_clear_webhook_urls_drop_analytics.sql`
+
 ## 5. Security notes
 
 - Secrets live only in `.env` on the server (`chmod 600`, git-ignored).

@@ -341,7 +341,7 @@ class Tausendsassa(commands.Bot):
     
 
     async def on_interaction(self, interaction: discord.Interaction):
-        """Track all component interactions for dashboard analytics."""
+        """Debug-log every interaction and count it for the status reporter."""
         try:
             if log.isEnabledFor(logging.DEBUG):
                 # No user ID: it would tie anonymous feedback (its menu and
@@ -355,26 +355,14 @@ class Tausendsassa(commands.Bot):
             status_reporter.bump_counter("bot", "interactions")
             if interaction.type == discord.InteractionType.component:
                 status_reporter.bump_counter("bot", "component_interactions")
-                # Persist to analytics table for all-time cumulative data
-                if self.db and self.db.pool:
-                    from core.analytics import track_event
-                    await track_event(
-                        self.db.pool, "component_interaction",
-                        guild_id=interaction.guild_id if interaction.guild else None)
         except Exception:
             pass
 
     async def on_app_command_completion(self, interaction: discord.Interaction, command: discord.app_commands.Command | discord.app_commands.ContextMenu):
-        """Track slash command usage for dashboard analytics."""
+        """Count slash command use for the status reporter."""
         try:
             status_reporter.bump_counter("bot", "slash_commands")
             status_reporter.bump_counter("bot", f"slash_{command.qualified_name.replace(' ', '_')}")
-            # Persist to analytics table for all-time cumulative data
-            if self.db and self.db.pool:
-                from core.analytics import track_event
-                await track_event(
-                    self.db.pool, "slash_command",
-                    guild_id=interaction.guild_id if interaction.guild else None)
         except Exception:
             pass
 

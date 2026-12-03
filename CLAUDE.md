@@ -27,9 +27,10 @@ core/feed_events.py    web panel Log recording + change descriptions
 core/api_server.py     internal aiohttp API :8090 for the web panel
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
                        into the webapp image
-db/schema.sql          fresh-install schema (12 tables)
+db/schema.sql          fresh-install schema (11 tables)
 db/migrations/         001 drop removed-feature tables (optional), 002 bot_events,
-                       003 UNIQUE (guild_id, guid) on posted_entries
+                       003 UNIQUE (guild_id, guid) on posted_entries,
+                       004 clear feeds.webhook_url, drop analytics
 db/repositories/       per-table query classes (feeds, feedback, events, ...)
 webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
                        Log card, legal pages (webapp/legal.py)
@@ -79,6 +80,8 @@ from the clone as root.
   Server Settings card.
 - **Webhook URLs never reach the panel** (they hold a token): the dashboard
   query doesn't select them and the forms have no webhook or bot-name field.
+  Nothing writes `feeds.webhook_url` (migration 004 emptied it); the bot's own
+  webhooks are in `webhook_cache`. No usage analytics are collected.
   The `/feeds` preview posts through the feed's own channel webhook and first
   removes old `Preview-*` webhooks the bot made.
 - **No privileged intents**: `discord.Intents.default()`. DM content still
@@ -95,7 +98,7 @@ from the clone as root.
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
-  redirects. Template values never go into inline JavaScript (use `data-`
+  redirects. The panel serves no `/docs`, `/redoc` or `/openapi.json`. Template values never go into inline JavaScript (use `data-`
   attributes).
 - **Anonymous feedback stays anonymous**, in logs too: no user IDs in the
   feedback menu's or the interaction trace's debug lines.
@@ -196,6 +199,5 @@ database for anything that writes.
   cookie, so galleries need `cookies.txt`.
 - Feeds feedparser flags as malformed ("bozo"), such as Latin-1 feeds, are
   rejected and count as failing.
-- The panel serves FastAPI's `/docs` and `/openapi.json`.
 - Single buttons in a CV2 ActionRow are always left-aligned; containers allow
   5 items.

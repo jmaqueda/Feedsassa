@@ -67,6 +67,7 @@ and the bot's UI still use the original name, Tausendsassa.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
+  - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
   - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS` and `AUTHORIZED_USERS`. `RSS_MAX_POST_AGE_SECONDS` now works.
   - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs.
 
@@ -160,8 +161,16 @@ channel (crosspost).
 
 ### Upgrading a Tausendsassa database
 
-A new install gets the right schema automatically. For a database created by
-upstream Tausendsassa:
+A new install gets the right schema automatically. Any database created before
+migration 004 (this fork's own installs included) should run it once:
+
+```bash
+# Clears webhook URLs typed into the old panel field (they hold a token) and
+# drops the unused analytics table
+docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/004_clear_webhook_urls_drop_analytics.sql
+```
+
+For a database created by upstream Tausendsassa, also:
 
 ```bash
 # Required: adds the table behind the web panel Log
