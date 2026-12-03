@@ -92,7 +92,7 @@ tests/              Standalone test scripts
 | Container | Role | Port |
 |:---|:---|:---|
 | `tausendsassa-bot` | Discord bot and internal API | 8090 (internal only) |
-| `tausendsassa-webapp` | Web panel | 8081 on `127.0.0.1` only |
+| `tausendsassa-webapp` | Web panel | `WEBAPP_PORT` (default 8081) on `127.0.0.1` only |
 | `tausendsassa-db` | PostgreSQL 16 | none |
 | `tausendsassa-tunnel` | Cloudflare Tunnel (optional, `COMPOSE_PROFILES=tunnel`) | none (outbound only) |
 
@@ -126,6 +126,8 @@ Fill in `.env`. It's git-ignored; keep it that way, since it holds your secrets.
 | `WEBAPP_SECRET_KEY` | Panel | `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `WEBAPP_BASE_URL` | Panel | Public URL of the panel, default `http://localhost:8081` |
 | `WEBAPP_URL` | Optional | Shows a "Webapp" button in `/help` |
+| `WEBAPP_PORT` | Optional | Panel port on `127.0.0.1`, default 8081 (change `WEBAPP_BASE_URL` to match locally) |
+| `COMPOSE_PROFILES`, `CLOUDFLARE_TUNNEL_TOKEN` | Optional | `tunnel` plus a tunnel token publishes the panel through Cloudflare (see [DEPLOY.md](DEPLOY.md)) |
 | `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs |
 
 In the Developer Portal, under **OAuth2 → Redirects**, add `<WEBAPP_BASE_URL>/auth/callback`

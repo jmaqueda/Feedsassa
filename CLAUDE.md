@@ -33,7 +33,16 @@ db/repositories/       per-table query classes (feeds, feedback, events, ...)
 webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
                        Log card, legal pages (webapp/legal.py)
 tests/                 standalone scripts: python tests/test_x.py <repo>
+deploy/setup-ubuntu.sh install/update on Ubuntu with a Cloudflare Tunnel
+                       (DEPLOY.md); safe to re-run, never overwrites .env
+deploy/backup.sh       pg_dump to /var/backups/feedsassa; cron runs a root-owned
+                       copy at /usr/local/sbin/feedsassa-backup
 ```
+
+Deployment invariants: the panel binds to `127.0.0.1` only (published Docker
+ports bypass UFW); the bot image's UID is pinned to 1000 because the setup
+script chowns the mounted `logs/` and `data/` to it; cron never runs files
+from the clone as root.
 
 ## Key invariants
 
@@ -114,6 +123,9 @@ for the panel `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `WEBAPP_SECRET_KEY`,
 interpolates every service, so panel variables need placeholders even when only
 the bot runs. `LOG_LEVEL=DEBUG` turns on debug logs for the bot's own loggers
 (`tausendsassa.*`, `core.*`); discord.py and aiohttp stay at INFO.
+`WEBAPP_PORT` (default 8081) is the panel's port on `127.0.0.1`;
+`COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
+container (route the hostname to `http://webapp:8081`).
 
 `.env` is git-ignored and must never be committed.
 

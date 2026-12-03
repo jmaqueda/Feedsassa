@@ -40,7 +40,9 @@ COPY resources/commands.md ./resources/
 RUN mkdir -p /app/logs /app/data /app/config
 
 # Create non-root user for security
-RUN useradd --create-home --shell /bin/bash botuser \
+# UID 1000 is pinned: deploy/setup-ubuntu.sh gives the mounted logs/ and
+# data/ folders to this UID on the host.
+RUN useradd --uid 1000 --create-home --shell /bin/bash botuser \
     && chown -R botuser:botuser /app
 USER botuser
 

@@ -54,17 +54,23 @@ git clone https://github.com/jmaqueda/Feedsassa.git ~/feedsassa
 bash ~/feedsassa/deploy/setup-ubuntu.sh
 ```
 
-The script:
-1. installs Docker Engine and the Compose plugin from Docker's apt repository,
-   if they're missing (an existing Docker install is reused);
+Run it in an interactive SSH session (it asks questions on the first run). The
+script works on the clone it lives in, so keep that folder. It:
+1. installs Docker Engine and Compose from Docker's apt repository if they're
+   missing; an existing Docker install is reused (Compose is added if needed,
+   also for Ubuntu's own `docker.io`);
 2. asks for the bot token, application ID, client secret, your Discord user ID,
    the panel hostname and the tunnel token (secrets are typed hidden), and
    writes them to `~/feedsassa/.env` (mode 600), generating the database
    password and session key;
 3. builds and starts the containers;
-4. installs a nightly database backup (`/etc/cron.d/feedsassa-backup`);
+4. installs a nightly database backup: a root-owned copy of `deploy/backup.sh`
+   at `/usr/local/sbin/feedsassa-backup`, run from `/etc/cron.d/feedsassa-backup`;
 5. checks that the panel answers, the bot logged in and the tunnel connected,
    and prints the remaining steps.
+
+Already publishing the panel another way? Create `.env` yourself without
+`COMPOSE_PROFILES=tunnel`; the script then skips the tunnel.
 
 Then:
 - **Discord Developer Portal → OAuth2 → Redirects**: add
@@ -79,6 +85,7 @@ Then:
 | Task | Command |
 |---|---|
 | Update to the latest code | `bash ~/feedsassa/deploy/setup-ubuntu.sh` |
+| Back up now | `sudo FEEDSASSA_DIR="$HOME/feedsassa" /usr/local/sbin/feedsassa-backup` |
 | Status | `cd ~/feedsassa && sudo docker compose ps` |
 | Bot log | `sudo docker logs -f tausendsassa-bot` |
 | Panel / tunnel log | `sudo docker logs tausendsassa-webapp` / `sudo docker logs tausendsassa-tunnel` |
@@ -87,14 +94,21 @@ Then:
 | More detailed logs | set `LOG_LEVEL=DEBUG` in `.env`, then `sudo docker compose up -d` |
 
 The script never overwrites `.env`. To change a setting, edit `.env` and run
-`sudo docker compose up -d` in `~/feedsassa`.
+`sudo docker compose up -d` in `~/feedsassa`. If you delete `.env` and run the
+script again, it asks the questions again and keeps your existing database,
+updating its password to the newly generated one.
 
 ## 4. Backups and restore
 
 Nightly dumps go to `/var/backups/feedsassa` (root-only, 14 days kept, log in
 `/var/log/feedsassa-backup.log`). They contain everything in the database,
 including cached webhook tokens, so keep copies off the server somewhere
-private as well. Take one now with `sudo ~/feedsassa/deploy/backup.sh`.
+private as well (for example a nightly `rsync` or `rclone` from another
+machine). Take one now with
+`sudo FEEDSASSA_DIR="$HOME/feedsassa" /usr/local/sbin/feedsassa-backup`.
+The cron job runs that root-owned copy rather than the script in your clone,
+so nothing your user can change runs as root; re-running the setup script
+refreshes the copy.
 
 Restore a dump (replaces the current database):
 
@@ -131,5 +145,6 @@ Tausendsassa also needs `db/migrations/002_bot_events.sql` (see the README).
 | Cloudflare shows error 1033 / tunnel down | `sudo docker logs tausendsassa-tunnel`: usually a wrong or revoked token. Fix `CLOUDFLARE_TUNNEL_TOKEN` in `.env`, then `sudo docker compose up -d`. |
 | Cloudflare shows 502 | The public hostname's service must be `HTTP` + `webapp:8081`; check `sudo docker compose ps` that the panel is up. |
 | Discord login says "Invalid OAuth2 redirect_uri" | The redirect in the Developer Portal must be exactly `https://<your hostname>/auth/callback`, matching `WEBAPP_BASE_URL`. |
-| Bot exits with "Directory logs not writable" | `sudo chown -R 1000:1000 ~/feedsassa/logs ~/feedsassa/data` |
+| Bot exits with "Directory is not writable: logs" | `sudo chown -R 1000:1000 ~/feedsassa/logs ~/feedsassa/data` (the bot runs as UID 1000) |
+| The script stops with "No input" | Run it in an interactive session: `ssh -t user@server bash ~/feedsassa/deploy/setup-ubuntu.sh` |
 | Bot can't post in a channel | It needs Manage Webhooks there; the web panel's Log says which channel and why. |
