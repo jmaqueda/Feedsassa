@@ -32,6 +32,16 @@ MAX_AGE = timedelta(seconds=86400)
 # haven't posted the current entries yet (e.g. a freshly added feed).
 NOT_MODIFIED = object()
 _last_parsed: Dict[str, "feedparser.FeedParserDict"] = {}
+# Why the last fetch of a URL produced nothing ("HTTP 404", ...); cleared on
+# success. The poll loop counts such a fetch as a failure and shows the reason.
+last_fetch_error: Dict[str, str] = {}
+
+
+def _fetch_error(url: str, reason: str) -> None:
+    """Record why a fetch produced nothing; returns None for the caller."""
+    log.debug("%s: %s", url, reason)
+    last_fetch_error[url] = reason
+    return None
 
 
 def _fmt_timestamp(dt: datetime, guild_id: int = None) -> str:
@@ -208,21 +218,18 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
                 return NOT_MODIFIED
 
             if response.status != 200:
-                log.debug("%s: HTTP %s, nothing parsed", url, response.status)
-                return None
+                return _fetch_error(url, f"HTTP {response.status}")
 
             content = await response.read()
 
             # Parse feed in thread pool (feedparser is sync)
             parsed = await asyncio.to_thread(feedparser.parse, content)
             if parsed.bozo:
-                log.debug("%s: unparseable feed (%d bytes): %r", url, len(content),
-                          parsed.get("bozo_exception"))
-                return None
+                return _fetch_error(url, f"unparseable feed ({len(content)} bytes): "
+                                         f"{parsed.get('bozo_exception')!r}")
 
             if not hasattr(parsed, 'entries') or parsed.entries is None:
-                log.debug("%s: parsed, but no entries list", url)
-                return None
+                return _fetch_error(url, "parsed, but no entries list")
 
             new_cache_data = {
                 'content_hash': _create_feed_hash(parsed),
@@ -233,8 +240,7 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
             return parsed, new_cache_data
 
     except Exception as exc:
-        log.debug("%s: fetch failed: %r", url, exc)
-        return None
+        return _fetch_error(url, f"fetch failed: {exc!r}")
 
 
 async def fetch_parsed(url: str, session: aiohttp.ClientSession, db):
@@ -253,17 +259,21 @@ async def fetch_parsed(url: str, session: aiohttp.ClientSession, db):
         cached = _last_parsed.get(url)
         if cached is not None:
             log.debug("%s: reusing last parse (%d entries)", url, len(cached.entries))
+            last_fetch_error.pop(url, None)
             return cached
         # No in-memory parse to reuse (e.g. right after a restart): force a full
         # fetch so guilds still receive the current entries.
         log.debug("%s: 304 but no parse in memory, refetching in full", url)
         result = await _fetch_feed(url, session, cache_data, force=True)
 
-    if result is None or result is NOT_MODIFIED:
+    if result is NOT_MODIFIED:
+        return _fetch_error(url, "304 Not Modified to an unconditional request")
+    if result is None:
         return None
 
     parsed, new_cache_data = result
     log.debug("%s: fetched, %d entries", url, len(parsed.entries))
+    last_fetch_error.pop(url, None)
     await db.cache.set_feed_cache(
         url,
         etag=new_cache_data.get('etag'),

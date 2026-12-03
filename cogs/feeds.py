@@ -449,12 +449,21 @@ class FeedCog(commands.Cog):
         """
         now = datetime.utcnow()
         fetch_failed = False
+        fail_reason = None
         parsed = None
         try:
             parsed = await rss.fetch_parsed(url, session, self.bot.db)
         except Exception as e:
             fetch_failed = True
+            fail_reason = repr(e)
             self.log.error(f"Error fetching feed {url}: {e}", exc_info=True)
+        else:
+            # None means nothing usable came back (HTTP error, unparseable body,
+            # network error, all caught inside fetch_parsed). Count it as a
+            # failure too, or a feed that's down would look healthy forever.
+            if parsed is None:
+                fetch_failed = True
+                fail_reason = rss.last_fetch_error.get(url, "no usable response")
 
         out = []
         for guild_id, feed_cfg, guild_stats in consumers:
@@ -465,6 +474,9 @@ class FeedCog(commands.Cog):
             embeds = []
 
             if not fetch_failed:
+                if st.get("failures", 0) >= FAILURE_THRESHOLD:
+                    self.log.info("Feed '%s' (guild %s) is fetching again after %d failed polls",
+                                  name, guild_id, st["failures"])
                 st["failures"] = 0
                 st["last_success"] = now
                 if feed_id and self.bot.db:
@@ -479,6 +491,10 @@ class FeedCog(commands.Cog):
                         self.log.exception(f"Failed to extract embeds for {name} in guild {guild_id}")
             else:
                 st["failures"] = st.get("failures", 0) + 1
+                if st["failures"] == FAILURE_THRESHOLD:
+                    # Once per outage; the reason of every poll is in the DEBUG log.
+                    self.log.warning("Feed '%s' (guild %s) failed %d polls in a row: %s",
+                                     name, guild_id, st["failures"], fail_reason)
                 if feed_id and self.bot.db:
                     try:
                         await self.bot.db.feeds.increment_failure_count(feed_id)
