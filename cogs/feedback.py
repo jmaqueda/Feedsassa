@@ -8,6 +8,8 @@ from typing import Optional
 import discord
 from discord.ext import commands
 
+from core.feedback_menu import FeedCardFeedbackButton, build_feedback_menu
+
 log = logging.getLogger("tausendsassa.feedback")
 
 
@@ -67,6 +69,14 @@ class FeedbackCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    async def cog_load(self) -> None:
+        # One handler for the Feedback button on every feed card, including
+        # cards posted before this start.
+        self.bot.add_dynamic_items(FeedCardFeedbackButton)
+
+    async def cog_unload(self) -> None:
+        self.bot.remove_dynamic_items(FeedCardFeedbackButton)
+
     @discord.app_commands.command(
         name="feedback", description="Send feedback to the bot owner"
     )
@@ -76,7 +86,6 @@ class FeedbackCog(commands.Cog):
             await interaction.response.send_message(
                 "Feedback is only available in servers.", ephemeral=True)
             return
-        from core.feedback_menu import build_feedback_menu
         view = build_feedback_menu(self, interaction.guild_id, interaction.user.id)
         await interaction.response.send_message(view=view, ephemeral=True)
 

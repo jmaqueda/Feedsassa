@@ -1,8 +1,14 @@
-"""Ephemeral CV2 menu for selecting feedback subject + anonymity before opening the modal."""
+"""Ephemeral CV2 menu for selecting feedback subject + anonymity before opening the
+modal, and the persistent Feedback button on feed cards that opens it."""
 
 from __future__ import annotations
 
+import logging
+import re
+
 import discord
+
+log = logging.getLogger("tausendsassa.feedback")
 
 
 SUBJECT_OPTIONS = [
@@ -83,3 +89,47 @@ def build_feedback_menu(
     submit_btn.callback = on_submit
 
     return view
+
+
+class FeedCardFeedbackButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"feed_cv2_feedback:(?P<guild_id>[0-9]+)",
+):
+    """The Feedback button on feed cards (core.feeds_cv2.build_entry_view).
+
+    The feedback cog registers this class once with bot.add_dynamic_items(), so
+    the button answers on every card by its custom_id: cards posted before the
+    last restart included, and no card keeps a view in memory. The custom_id
+    format is the one cards always had, so existing cards are covered too.
+    """
+
+    def __init__(self, guild_id: int) -> None:
+        super().__init__(discord.ui.Button(
+            label="Feedback", style=discord.ButtonStyle.secondary,
+            custom_id=f"feed_cv2_feedback:{guild_id}"))
+        self.guild_id = guild_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction,
+                             item: discord.ui.Button, match: re.Match[str]):
+        return cls(int(match["guild_id"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        message_id = interaction.message.id if interaction.message else None
+        try:
+            await interaction.response.defer(ephemeral=True)
+            fb_cog = interaction.client.get_cog("FeedbackCog")
+            if not fb_cog:
+                log.warning("Feed card Feedback clicked, but the feedback cog isn't loaded")
+                await interaction.followup.send("Feedback system unavailable.", ephemeral=True)
+                return
+            view = build_feedback_menu(
+                fb_cog, interaction.guild_id or self.guild_id, interaction.user.id)
+            await interaction.followup.send(view=view, ephemeral=True)
+        except Exception:
+            log.exception("Feed card Feedback button failed (message=%s)", message_id)
+            try:
+                await interaction.followup.send(
+                    "Something went wrong. Try `/feedback` instead.", ephemeral=True)
+            except Exception:
+                pass
