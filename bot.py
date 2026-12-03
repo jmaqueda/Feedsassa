@@ -80,7 +80,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
-COGS = ["cogs.feeds", "cogs.moderation", "cogs.help", "cogs.calendar", "cogs.feedback"]
+COGS = ["cogs.feeds", "cogs.moderation", "cogs.help", "cogs.feedback"]
 
 # ─── Enhanced Bot-Klasse ────────────────────────────────────────────────────
 class Tausendsassa(commands.Bot):
@@ -137,7 +137,7 @@ class Tausendsassa(commands.Bot):
             log.info("✅ Database connection established")
         except Exception as e:
             log.error(f"❌ Failed to connect to database: {e}")
-            log.warning("⚠️ Retrying database connection in background - feeds and calendars load once it recovers")
+            log.warning("⚠️ Retrying database connection in background - feeds load once it recovers")
             self.db = None
             self._db_reconnect_task = asyncio.create_task(self._db_reconnect_loop())
 

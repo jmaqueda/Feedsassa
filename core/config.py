@@ -75,7 +75,6 @@ class BotConfig:
             'bluesky': 90,  # Bluesky feed had 22 consecutive failures
             'bbc': 90,      # BBC News had multiple failures
             'postillon': 90,  # Der Postillon had multiple failures
-            'google.com/calendar': 120,  # Google Calendar timeouts
         }
     
     @property

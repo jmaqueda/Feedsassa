@@ -7,7 +7,6 @@ Each repository handles a specific domain of data.
 from db.repositories.base import BaseRepository
 from db.repositories.guild_repository import GuildRepository
 from db.repositories.feed_repository import FeedRepository
-from db.repositories.calendar_repository import CalendarRepository
 from db.repositories.moderation_repository import ModerationRepository
 from db.repositories.cache_repository import CacheRepository
 
@@ -15,7 +14,6 @@ __all__ = [
     'BaseRepository',
     'GuildRepository',
     'FeedRepository',
-    'CalendarRepository',
     'ModerationRepository',
     'CacheRepository',
 ]

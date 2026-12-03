@@ -11,7 +11,6 @@ import asyncpg
 
 if TYPE_CHECKING:
     from db.repositories.feed_repository import FeedRepository
-    from db.repositories.calendar_repository import CalendarRepository
     from db.repositories.moderation_repository import ModerationRepository
     from db.repositories.cache_repository import CacheRepository
     from db.repositories.feedback_repository import FeedbackRepository
@@ -120,14 +119,6 @@ class DatabaseManager:
             from db.repositories.feed_repository import FeedRepository
             self._repositories['feeds'] = FeedRepository(self.pool)
         return self._repositories['feeds']
-
-    @property
-    def calendars(self) -> 'CalendarRepository':
-        """Get the calendar repository."""
-        if 'calendars' not in self._repositories:
-            from db.repositories.calendar_repository import CalendarRepository
-            self._repositories['calendars'] = CalendarRepository(self.pool)
-        return self._repositories['calendars']
 
     @property
     def moderation(self) -> 'ModerationRepository':

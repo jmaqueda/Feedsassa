@@ -1,7 +1,5 @@
 ### **📰 RSS / Reddit / Bluesky Feeds**
 > - `/feeds`: one dashboard for all feeds — add, edit, enable/disable, remove **(Admin only)**
-### **📅 iCal Calendar Integration**
-> - `/calendar`: one dashboard for all calendars — add, edit filters, remove **(Admin only)**
 ### **🛡️ Moderation**
 > - `/mod_dashboard`: manage member logging and the auto join role **(Admin only)**
 > - `/clear`: delete a given number of messages from the channel **(Admin only)**
