@@ -243,7 +243,7 @@
   </div>
 
   {# ── Feedback ── #}
-  <div class="card p-5" id="feedback">
+  <div class="card p-5 flex flex-col" id="feedback">
     <div class="flex items-center justify-between mb-4">
       <h2 class="font-semibold text-white flex items-center gap-2">
         <span class="text-lg">💬</span> Feedback
@@ -253,7 +253,11 @@
       </h2>
     </div>
     {% if feedback_rows %}
-    <div class="space-y-2 max-h-80 overflow-y-auto">
+    {# The grid stretches this card to its row (the Feeds card sets the height);
+       the list fills it and scrolls. Absolute, so a long list never makes the
+       row taller; min-h keeps it usable when the cards stack on small screens. #}
+    <div class="relative flex-1 min-h-80">
+    <div class="absolute inset-0 space-y-2 overflow-y-auto pr-1">
       {% for fb in feedback_rows %}
       <div class="rounded-lg bg-surface-2 p-3 {% if not fb.read %}border-l-2 border-discord{% endif %}">
         <div class="flex items-center justify-between mb-1">
@@ -296,6 +300,7 @@
         {% endif %}
       </div>
       {% endfor %}
+    </div>
     </div>
     {% else %}
     <p class="text-sm text-muted text-center py-4">No feedback yet.</p>
