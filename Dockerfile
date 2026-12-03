@@ -11,10 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # System packages: only curl (for debugging). Every Python dependency ships a
-# wheel or is pure Python, so no compiler is needed. ffmpeg is not installed:
-# it was only used for the RedGifs → GIF conversion, which is limited to the
-# upstream developer's server (media_downloader logs a warning and falls back
-# to the MP4 if it ever runs). Add it back if you enable that for your server.
+# wheel or is pure Python, so no compiler is needed.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/* \

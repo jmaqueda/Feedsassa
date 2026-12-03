@@ -24,13 +24,17 @@ core/feeds_video.py    YouTube / X follow-up detection
 core/feeds_thumbnails.py   og:image and feed image extraction
 core/feedback_menu.py  feedback menu + FeedCardFeedbackButton (DynamicItem)
 core/feed_events.py    web panel Log recording + change descriptions
-core/api_server.py     internal aiohttp API :8090 for the web panel
+core/api_server.py     internal aiohttp API :8090 for the web panel: a server's
+                       text channels, admin check, feedback reply by DM
+core/status_reporter.py   data/status.json health snapshot (gateway, counters,
+                       recent warnings); nothing reads it, `cat` it to check
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
                        into the webapp image
-db/schema.sql          fresh-install schema (11 tables)
+db/schema.sql          fresh-install schema (9 tables)
 db/migrations/         001 drop removed-feature tables (optional), 002 bot_events,
                        003 UNIQUE (guild_id, guid) on posted_entries,
-                       004 clear feeds.webhook_url, drop analytics
+                       004 clear feeds.webhook_url, drop analytics,
+                       005 drop guild_timezones and entry_hashes (optional)
 db/repositories/       per-table query classes (feeds, feedback, events, ...)
 webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
                        Log card, legal pages (webapp/legal.py)
@@ -82,14 +86,15 @@ from the clone as root.
   query doesn't select them and the forms have no webhook or bot-name field.
   Nothing writes `feeds.webhook_url` (migration 004 emptied it); the bot's own
   webhooks are in `webhook_cache`. No usage analytics are collected.
-  The `/feeds` preview posts through the feed's own channel webhook and first
-  removes old `Preview-*` webhooks the bot made.
+  The `/feeds` preview posts through the feed's own channel webhook
+  (`FeedCog.get_or_create_webhook`, with the admin as the Log entry's actor)
+  and first removes old `Preview-*` webhooks the bot made.
 - **No privileged intents**: `discord.Intents.default()`. DM content still
-  arrives. User lookups in the API fall back to `fetch_user()`.
+  arrives. The API's DM route falls back to `fetch_user()`.
 - **A feed posts only inside its own server**: `bot.get_channel()` searches
-  every server, so the poller (`FeedCog._delivery_channel`) rejects a channel
-  of another server, and the panel only stores text channels of the server
-  being edited (`webapp.main._checked_channel`, via the bot API).
+  every server, so the poller (`FeedCog._delivery_channel`, via `_guild_id_of`)
+  rejects a channel of another server, and the panel only stores text channels
+  of the server being edited (`webapp.main._checked_channel`, via the bot API).
 - **Panel access is re-checked**: the session's server list is from login
   (7-day cookie); every server page and change asks the bot
   (`/api/bot/guild/{id}/admin/{user}`) whether the user is still an admin,
@@ -145,8 +150,8 @@ to the bot user if webhooks are denied.
   API. YouTube channel feeds post the player alone.
 - **X/Twitter**: links to x.com/twitter.com status get a FxEmbed follow-up
   (`feeds_video.X_FIX_DOMAIN`).
-- **RedGifs** handling exists but is gated to the upstream developer's guild and
-  needs ffmpeg, which the image no longer installs; inactive in this fork.
+- **RedGifs**: a normal card (other GIF hosts such as Imgur, Giphy and Tenor
+  post the bare URL for Discord's own player).
 
 ## Feedback in the panel
 
@@ -173,7 +178,9 @@ webhook URLs or the IDs of anonymous feedback senders.
 `COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
 container (route the hostname to `http://webapp:8081`).
 `RSS_MAX_POST_AGE_SECONDS` (default 86400, at least 60) skips new entries older
-than that; `RSS_MAX_RETRIES` and `RSS_BASE_RETRY_DELAY` feed only unused code.
+than that. `HTTP_TIMEOUT` (seconds) limits each feed request. Slash commands
+sync globally at startup. The `{published_custom}` template value is in
+Europe/Berlin time.
 
 `.env` is git-ignored and must never be committed.
 
@@ -188,7 +195,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 (placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
-`test_security.py` (server boundaries, startup checks).
+`test_security.py` (server boundaries, startup checks), `test_panel_template.py`
+(the panel's new-feed template matches /feeds; reads `webapp/main.py`'s source).
 Panel routes can be exercised with Starlette's TestClient and a session cookie
 signed with `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)`; use a throwaway
 database for anything that writes.

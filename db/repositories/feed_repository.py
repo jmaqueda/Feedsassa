@@ -3,7 +3,6 @@ Repository for RSS feed operations.
 """
 
 from typing import List, Optional, Dict, Any, Tuple
-from datetime import datetime, timezone
 import json
 
 from db.repositories.base import BaseRepository

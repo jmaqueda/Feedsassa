@@ -17,13 +17,6 @@ class BotConfig:
         return os.getenv("DISCORD_TOKEN", "")
     
     @property
-    def test_guild_id(self) -> Optional[int]:
-        """Guild ID of the designated test server for early feature rollout."""
-        guild_id = (os.getenv("TEST_GUILD_ID") or "").strip()
-        # Startup validation reports a non-numeric value; don't crash on it here.
-        return int(guild_id) if guild_id.isdigit() else None
-
-    @property
     def webapp_url(self) -> Optional[str]:
         """Base URL of the web panel, used to generate Explore button links."""
         url = os.getenv("WEBAPP_URL", "")
@@ -60,14 +53,6 @@ class BotConfig:
         return int(os.getenv("RSS_FAILURE_THRESHOLD", "3"))
     
     @property
-    def max_retries(self) -> int:
-        return int(os.getenv("RSS_MAX_RETRIES", "5"))
-    
-    @property
-    def base_retry_delay(self) -> float:
-        return float(os.getenv("RSS_BASE_RETRY_DELAY", "2.0"))
-    
-    @property
     def feed_specific_timeouts(self) -> Dict[str, int]:
         """Feed-specific timeout overrides for slow feeds"""
         return {
@@ -77,27 +62,10 @@ class BotConfig:
             'postillon': 90,  # Der Postillon had multiple failures
         }
     
-    # Cache Configuration
-    @property
-    def max_cache_size_mb(self) -> int:
-        return int(os.getenv("MAX_CACHE_SIZE_MB", "100"))
-    
-    @property
-    def max_memory_cache_items(self) -> int:
-        return int(os.getenv("MAX_MEMORY_CACHE_ITEMS", "50"))
-    
     # HTTP Configuration
     @property
     def http_timeout(self) -> int:
         return int(os.getenv("HTTP_TIMEOUT", "60"))
-    
-    @property
-    def max_connections(self) -> int:
-        return int(os.getenv("MAX_HTTP_CONNECTIONS", "100"))
-    
-    @property
-    def max_connections_per_host(self) -> int:
-        return int(os.getenv("MAX_HTTP_CONNECTIONS_PER_HOST", "10"))
     
     # Database Configuration
     @property
@@ -147,7 +115,6 @@ class BotConfig:
         log.info(f"  RSS Poll Interval: {self.poll_interval_minutes} minutes")
         log.info(f"  RSS Max Post Age: {self.max_post_age_seconds} seconds")
         log.info(f"  RSS Failure Threshold: {self.failure_threshold}")
-        log.info(f"  Max Cache Size: {self.max_cache_size_mb} MB")
         log.info(f"  HTTP Timeout: {self.http_timeout} seconds")
         log.info(f"  Database: {self.db_host}:{self.db_port}/{self.db_name}")
 

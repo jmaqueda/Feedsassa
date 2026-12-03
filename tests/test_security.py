@@ -99,7 +99,7 @@ async def main():
     try:
         async def _sess():
             return None
-        stub = types.SimpleNamespace(log=log, media_downloader=None, _get_session=_sess,
+        stub = types.SimpleNamespace(log=log, _get_session=_sess,
                                      bot=types.SimpleNamespace(db=None), _entry_label=FeedCog._entry_label)
         await FeedCog._post_cv2(stub, 1, {"id": 1, "name": "F", "color": 0, "cv2": True},
                                 types.SimpleNamespace(id=10), [{"title": "t", "url": "https://x/a",
@@ -108,20 +108,9 @@ async def main():
         feeds_cv2.build_entry_view = orig
     check(seen.get("color") == 0, "colour 0 reaches the card (was replaced by blue): %r" % seen.get("color"))
 
-    print("TEST_GUILD_ID")
+    print("RSS_MAX_POST_AGE_SECONDS")
     from core.config import config
     from core.validation import run_full_validation
-    os.environ["TEST_GUILD_ID"] = "your_test_server_id_here"
-    check(config.test_guild_id is None, "a placeholder doesn't crash the config")
-    res = run_full_validation()
-    check(any("Test Guild ID" in err for err in res["errors"]), "and startup validation names it")
-    os.environ["TEST_GUILD_ID"] = "123456789012345678"
-    check(config.test_guild_id == 123456789012345678, "a real ID is used")
-    os.environ["TEST_GUILD_ID"] = ""
-    check(config.test_guild_id is None and not any("Test Guild" in e for e in run_full_validation()["errors"]),
-          "empty is fine")
-
-    print("RSS_MAX_POST_AGE_SECONDS")
     for bad in ("abc", "30"):
         os.environ["RSS_MAX_POST_AGE_SECONDS"] = bad
         check(any("RSS_MAX_POST_AGE_SECONDS" in e for e in run_full_validation()["errors"]),

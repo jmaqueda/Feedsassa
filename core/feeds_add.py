@@ -10,7 +10,6 @@ Types:
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Optional
 
@@ -77,8 +76,8 @@ class _SimplifiedModal(discord.ui.Modal):
     def __init__(self, cog, feed_type: str):
         labels = {
             "reddit_forum": ("Subreddit name", "r/", "e.g. anime"),
-            "reddit_user": ("Reddit username", "u/", "e.g. spa1teN"),
-            "bluesky": ("Bluesky handle", "@", "e.g. spa1ten.bsky.social"),
+            "reddit_user": ("Reddit username", "u/", "e.g. reddit"),
+            "bluesky": ("Bluesky handle", "@", "e.g. bsky.app"),
         }
         label, prefix, placeholder = labels[feed_type]
         super().__init__(title=f"Add {label}")
@@ -270,7 +269,8 @@ class _PreviewLayout(discord.ui.LayoutView):
             # The channel's feed webhook, the one the feed will post through:
             # creating a webhook per preview left one behind for every feed
             # added, and Discord allows only 15 per channel.
-            wh = await self.cog._get_or_create_webhook(channel, self.feed_name)
+            wh = await self.cog.get_or_create_webhook(channel, self.feed_name,
+                                                    actor=interaction.user)
             if wh is None:
                 log.info("Preview of '%s' not sent: no webhook in channel %s", self.feed_name, channel.id)
                 await interaction.followup.send(
@@ -338,7 +338,6 @@ class _PreviewConfirmButton(discord.ui.Button):
 
         await interaction.response.defer()
 
-        from core.feeds_config import is_bluesky_feed_url, create_bluesky_embed_template, create_standard_embed_template
         tpl = (create_bluesky_embed_template(L.feed_name, 0x3498DB)
                if is_bluesky_feed_url(L.feed_url)
                else create_standard_embed_template(L.feed_name, 0x3498DB))
@@ -368,5 +367,5 @@ class _PreviewConfirmButton(discord.ui.Button):
         kind = {"reddit_forum": "Reddit feed", "reddit_user": "Reddit user feed", "bluesky": "Bluesky feed"}.get(L.feed_type, "Feed")
         from core.feeds_dashboard import notice_view
         await interaction.followup.send(
-            view=notice_view(f"✅ **{kind} `{L.feed_name}` added**" if ok else f"❌ Failed"),
+            view=notice_view(f"✅ **{kind} `{L.feed_name}` added**" if ok else "❌ Failed"),
             ephemeral=True)

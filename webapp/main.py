@@ -174,6 +174,14 @@ def _parse_color(value: Optional[str]) -> Optional[int]:
     return get_discord_embed_color(value) if value and value.strip() else None
 
 
+def _back_with_notice(request: Request, guild_id: int, text: str, kind: str = "error",
+                      anchor: str = "") -> RedirectResponse:
+    """Back to the server page (optionally a card: "#settings"), showing text once
+    as an error or success notice."""
+    request.session["flash"] = {"type": kind, "text": text}
+    return RedirectResponse(f"/guild/{guild_id}{anchor}", status_code=303)
+
+
 def _bad_color_text(value: Optional[str]) -> str:
     return (f"Invalid colour “{(value or '').strip()[:50]}”: use a name like red or discordblue, "
             f"R, G, B like 214, 25, 33, or hex like D61921. Nothing was saved.")
@@ -636,13 +644,11 @@ async def feed_create(
     user = await _require_guild_access(request, guild_id)
     color_value = _parse_color(color) if (color or "").strip() else DEFAULT_FEED_COLOR
     if color_value is None:
-        request.session["flash"] = {"type": "error", "text": _bad_color_text(color)}
-        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+        return _back_with_notice(request, guild_id, _bad_color_text(color))
     channels = await _guild_channels(guild_id)
     channel, problem = _checked_channel(channel_id, channels)
     if problem:
-        request.session["flash"] = {"type": "error", "text": problem}
-        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+        return _back_with_notice(request, guild_id, problem)
     # Same template /feeds gives a new feed: a Components V2 card whose title
     # comes from the entry.
     template = _new_feed_template(name, feed_url, color_value)
@@ -691,8 +697,7 @@ async def feed_update(
     # Colour: same input as the /feeds Edit modal; blank keeps the current one.
     color_value = _parse_color(color)
     if (color or "").strip() and color_value is None:
-        request.session["flash"] = {"type": "error", "text": _bad_color_text(color)}
-        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+        return _back_with_notice(request, guild_id, _bad_color_text(color))
     async with pool.acquire() as conn:
         old = await conn.fetchrow(
             "SELECT name, feed_url, channel_id, avatar_url, color, "
@@ -705,8 +710,7 @@ async def feed_update(
     else:
         channel, problem = _checked_channel(channel_id, channels)
         if problem:
-            request.session["flash"] = {"type": "error", "text": problem}
-            return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+            return _back_with_notice(request, guild_id, problem)
     new = {"name": name, "feed_url": feed_url, "channel_id": channel,
            "avatar_url": avatar_url or None, "color": color_value, "categories": cats}
     async with pool.acquire() as conn:
@@ -964,8 +968,7 @@ async def monitor_channel_update(
         channels = await _guild_channels(guild_id)
         channel, problem = _checked_channel(channel_id, channels)
         if problem:
-            request.session["flash"] = {"type": "error", "text": problem}
-            return RedirectResponse(f"/guild/{guild_id}#settings", status_code=303)
+            return _back_with_notice(request, guild_id, problem, anchor="#settings")
         async with pool.acquire() as conn:
             old = await conn.fetchval(
                 "SELECT channel_id FROM feed_monitor_channels WHERE guild_id=$1", guild_id)
@@ -1039,18 +1042,16 @@ async def feedback_dm_reply(
         if not row:
             raise HTTPException(status_code=404, detail="Feedback not found")
         if row["is_anonymous"] or not row["user_id"]:
-            request.session["flash"] = {"type": "error", "text": "Anonymous feedback cannot be replied to by DM."}
-            return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)
+            return _back_with_notice(request, guild_id, "Anonymous feedback cannot be replied to by DM.",
+                                     anchor="#feedback")
 
     text = message.strip()
     if not text:
-        request.session["flash"] = {"type": "error", "text": "Reply message must not be empty."}
-        return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)
+        return _back_with_notice(request, guild_id, "Reply message must not be empty.", anchor="#feedback")
 
     result = await _post_bot_api("/api/bot/dm", {"user_id": row["user_id"], "message": text, "feedback_id": feedback_id})
     if result is None:
-        request.session["flash"] = {"type": "error", "text": "Bot API unreachable — DM not sent."}
-        return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)
+        return _back_with_notice(request, guild_id, "Bot API unreachable — DM not sent.", anchor="#feedback")
 
     if result.get("ok"):
         async with pool.acquire() as conn:
@@ -1059,15 +1060,14 @@ async def feedback_dm_reply(
                 feedback_id, guild_id,
             )
             await _mark_thread_read(conn, guild_id, feedback_id)
-        request.session["flash"] = {"type": "success", "text": "DM sent to the feedback sender."}
         # Who replied, not what: the text stays in the feedback thread.
         await _log_event(guild_id, "feedback_replied",
                          f"Replied by DM to feedback #{feedback_id}.", user)
-    else:
-        log.warning("DM reply to feedback #%s of guild %s failed: %s", feedback_id, guild_id,
-                    result.get("error", "unknown error"))
-        request.session["flash"] = {"type": "error", "text": f"DM failed: {result.get('error', 'unknown error')}"}
-    return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)
+        return _back_with_notice(request, guild_id, "DM sent to the feedback sender.",
+                                 kind="success", anchor="#feedback")
+    error = result.get("error", "unknown error")
+    log.warning("DM reply to feedback #%s of guild %s failed: %s", feedback_id, guild_id, error)
+    return _back_with_notice(request, guild_id, f"DM failed: {error}", anchor="#feedback")
 
 
 async def _mark_thread_read(conn, guild_id: int, feedback_id: int) -> None:

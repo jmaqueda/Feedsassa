@@ -1,25 +1,10 @@
 # core/feeds_config.py
 
-from discord import app_commands
 from core.config import config
 
 # Configuration constants (now using centralized config)
 POLL_INTERVAL_MINUTES = config.poll_interval_minutes
 FAILURE_THRESHOLD = config.failure_threshold
-
-# Predefined color choices for easier selection
-COLOR_CHOICES = [
-    app_commands.Choice(name="Blue", value="3498DB"),
-    app_commands.Choice(name="Green", value="2ECC71"),
-    app_commands.Choice(name="Red", value="E74C3C"),
-    app_commands.Choice(name="Orange", value="F39C12"),
-    app_commands.Choice(name="Purple", value="9B59B6"),
-    app_commands.Choice(name="Cyan", value="1ABC9C"),
-    app_commands.Choice(name="Yellow", value="F1C40F"),
-    app_commands.Choice(name="Pink", value="E91E63"),
-    app_commands.Choice(name="Dark Blue", value="2C3E50"),
-    app_commands.Choice(name="Gray", value="95A5A6")
-]
 
 def is_bluesky_feed_url(url: str) -> bool:
     """Check if the given URL is a Bluesky profile feed"""

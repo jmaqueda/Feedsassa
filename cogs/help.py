@@ -1,9 +1,12 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
+import logging
 import os
 
 from core.config import config as bot_config
+
+log = logging.getLogger("tausendsassa.help")
 
 # Source code of this fork (Feedsassa, based on spa1teN/Tausendsassa).
 GITHUB_URL = "https://github.com/jmaqueda/Feedsassa"
@@ -99,7 +102,8 @@ class HelpCog(commands.Cog):
                 ephemeral=True
             )
             
-        except Exception as e:
+        except Exception:
+            log.exception("/help failed")
             await interaction.response.send_message(
                 "❌ An unexpected error occurred. Please contact an administrator.",
                 ephemeral=True

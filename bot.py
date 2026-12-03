@@ -1,12 +1,9 @@
 # bot.py
 import os
-import yaml
 import logging
-from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
-import aiohttp
+from logging.handlers import TimedRotatingFileHandler
 import asyncio
 from datetime import datetime, timezone
-import traceback
 import socket
 import time
 from typing import Dict, Optional
@@ -15,8 +12,6 @@ import discord
 from discord.ext import commands
 
 from core.config import config
-from core.cache_manager import cache_manager
-from core.http_client import http_client
 from core.validation import run_full_validation, log_validation_results
 from core.status_reporter import status_reporter
 from db import get_db, DatabaseManager
@@ -155,10 +150,6 @@ class Tausendsassa(commands.Bot):
             self.db = None
             self._db_reconnect_task = asyncio.create_task(self._db_reconnect_loop())
 
-        # Start cache management
-        await cache_manager.start_cleanup_task()
-        log.info("✅ Cache manager started")
-
         # Create logs directory for cog-specific logs
         os.makedirs("logs", exist_ok=True)
 
@@ -201,20 +192,12 @@ class Tausendsassa(commands.Bot):
         except discord.HTTPException as e:
             if e.code != 50240:
                 raise
-            # Discord Activity Entry Point command exists and cannot be removed via bulk sync.
-            # Fall back to guild-specific sync so commands are current in the test guild.
+            # The app has an Activity Entry Point command, which a bulk sync
+            # can't remove. The bot keeps running with the commands Discord has.
             log.warning(
                 "⚠️ Global sync blocked by Activity Entry Point command (code 50240). "
-                "Global commands remain as-is; syncing to test guild as fallback."
+                "Global commands remain as they were."
             )
-
-        # Clear stale guild-specific commands that would otherwise shadow
-        # (or duplicate) the global command list
-        test_guild_id = config.test_guild_id
-        if test_guild_id:
-            test_guild = discord.Object(id=test_guild_id)
-            self.tree.clear_commands(guild=test_guild)
-            log.info(f"✅ Stale guild commands cleared for test guild {test_guild_id}")
 
     async def _db_reconnect_loop(self):
         """Retry the database connection with backoff until it succeeds, then
@@ -278,19 +261,6 @@ class Tausendsassa(commands.Bot):
                     await self.db.guilds.delete(g.id)
                 log.info(f"🧹 Cleaned up {len(stale)} stale guild(s) removed while offline: "
                          f"{', '.join(f'{g.name} ({g.id})' for g in stale)}")
-
-        # Purge stale guild-specific command overrides across all guilds
-        # (prevents duplicate commands when global + guild registrations overlap)
-        cleared = 0
-        for guild in self.guilds:
-            try:
-                self.tree.clear_commands(guild=guild)
-                cleared += 1
-                await asyncio.sleep(0.3)  # avoid rate limits
-            except Exception:
-                pass
-        if cleared:
-            log.info(f"✅ Stale guild commands cleared for {cleared} guilds")
 
         print("------")
 
@@ -392,14 +362,6 @@ class Tausendsassa(commands.Bot):
         if self.db:
             await self.db.close()
             log.info("✅ Database connection closed")
-
-        # Stop cache manager
-        await cache_manager.stop_cleanup_task()
-        log.info("✅ Cache manager stopped")
-
-        # Stop HTTP client
-        await http_client.close()
-        log.info("✅ HTTP client closed")
 
         await super().close()
 

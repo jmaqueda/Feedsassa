@@ -55,7 +55,7 @@ and the bot's UI still use the original name, Tausendsassa.
 
 ## Changes from Tausendsassa
 
-- **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults.
+- **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
 - **Added:** the web panel Log, a category filter field in the panel, feed alerts in a channel you pick, the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
@@ -68,7 +68,7 @@ and the bot's UI still use the original name, Tausendsassa.
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
   - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
-  - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS` and `AUTHORIZED_USERS`. `RSS_MAX_POST_AGE_SECONDS` now works.
+  - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS`, `AUTHORIZED_USERS`, `TEST_GUILD_ID`, `RSS_MAX_RETRIES`, `RSS_BASE_RETRY_DELAY`, `MAX_CACHE_SIZE_MB`, `MAX_MEMORY_CACHE_ITEMS`, `MAX_HTTP_CONNECTIONS` and `MAX_HTTP_CONNECTIONS_PER_HOST` (you can delete them from `.env`). `RSS_MAX_POST_AGE_SECONDS` now works.
   - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs.
 
 ## Architecture
@@ -121,8 +121,7 @@ cp .env.example .env
 ```
 
 Fill in `.env`. It's git-ignored; keep it that way, since it holds your secrets.
-Set the variables below; everything else in `.env.example` can stay as it is
-(the optional ones, like `TEST_GUILD_ID`, can stay empty).
+Set the variables below; everything else in `.env.example` can stay as it is.
 
 | Variable | Needed for | Value |
 |---|---|---|
@@ -161,13 +160,16 @@ channel (crosspost).
 
 ### Upgrading a Tausendsassa database
 
-A new install gets the right schema automatically. Any database created before
-migration 004 (this fork's own installs included) should run it once:
+A new install gets the right schema automatically. A database created before
+these migrations (this fork's own installs included) should run them once,
+after updating the bot:
 
 ```bash
 # Clears webhook URLs typed into the old panel field (they hold a token) and
 # drops the unused analytics table
 docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/004_clear_webhook_urls_drop_analytics.sql
+# Optional: drops two tables nothing uses (per-server timezones, entry hashes)
+docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < db/migrations/005_drop_unused_tables.sql
 ```
 
 For a database created by upstream Tausendsassa, also:

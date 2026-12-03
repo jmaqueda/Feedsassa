@@ -87,10 +87,6 @@ def describe_feed_changes(old: dict, updates: dict,
     if differs("channel_id"):
         changes.append(f"channel → {channel_name(updates['channel_id'])} "
                        f"(was {channel_name(old.get('channel_id'))})")
-    if differs("webhook_url"):
-        changes.append("webhook URL removed" if not updates["webhook_url"] else "webhook URL changed")
-    if differs("username"):
-        changes.append(f"bot name → {updates['username'] or 'feed name'}")
     if differs("avatar_url"):
         changes.append("avatar removed" if not updates["avatar_url"] else "avatar changed")
     if differs("crosspost"):

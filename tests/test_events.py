@@ -217,8 +217,8 @@ async def main():
         raise discord.HTTPException(types.SimpleNamespace(status=403, reason="Forbidden"),
                                     "Missing Permissions")
 
-    stub = types.SimpleNamespace(log=log, media_downloader=None, bot=types.SimpleNamespace(db=db),
-                                 _get_session=_sess, _get_or_create_webhook=_hook_boom,
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db),
+                                 _get_session=_sess, get_or_create_webhook=_hook_boom,
                                  _entry_label=FeedCog._entry_label)
     entry = {"title": "Big News", "url": "https://example.com/a", "entry_link": "https://example.com/a",
              "guid": "g1", "description": "d", "is_update": False}
@@ -253,9 +253,9 @@ async def main():
     import core.feeds_rss as rss
     orig_mark, rss.mark_entry_posted = rss.mark_entry_posted, mark
     try:
-        stub = types.SimpleNamespace(log=log, media_downloader=None,
+        stub = types.SimpleNamespace(log=log,
                                      bot=types.SimpleNamespace(db=types.SimpleNamespace(events=events)),
-                                     _get_session=_sess, _get_or_create_webhook=_hook_ok,
+                                     _get_session=_sess, get_or_create_webhook=_hook_ok,
                                      _post_video_followup=_video, _entry_label=FeedCog._entry_label)
         p, _ = await FeedCog._post_cv2(stub, 1, {"id": 3, "name": "N", "cv2": True, "crosspost": True},
                                        types.SimpleNamespace(id=42), [dict(entry)])
@@ -276,9 +276,10 @@ async def main():
     names = {1: "channel 1", 2: "#feed-test"}
     ch = feed_events.describe_feed_changes(old, upd, lambda cid: names[cid])
     check(ch == ['renamed "A" → "B"', "URL → https://b", "channel → #feed-test (was channel 1)",
-                 "webhook URL changed", "avatar changed", "crosspost on",
+                 "avatar changed", "crosspost on",
                  "categories Anime → all", "colour → #FF0000"], "every change described: %s" % ch)
-    check(not any("SECRET" in c for c in ch), "webhook tokens never shown")
+    check(not any("SECRET" in c or "webhook" in c for c in ch),
+          "a webhook URL in the update is never described or shown")
     rebuilt = {"name": "A", "feed_url": "https://a",
                "embed_template": {"cv2": True, "categories": ["Anime"], "color": 0x3498DB,
                                   "title": "{title}", "footer": {"text": "A"}}}
@@ -403,14 +404,23 @@ async def main():
     stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=types.SimpleNamespace(events=events)),
                                  _webhook_cache={}, _webhook_denied=set(),
                                  _save_webhook=_noop, _delete_webhook_cache=_noop)
-    await FeedCog._get_or_create_webhook(stub, channel, "ANN")
+    await FeedCog.get_or_create_webhook(stub, channel, "ANN")
     check([r["kind"] for r in events.rows] == ["webhook_created"]
           and "Created a webhook in #feed-test" in events.rows[0]["message"], "new webhook recorded")
-    await FeedCog._get_or_create_webhook(stub, channel, "ANN")
+    await FeedCog.get_or_create_webhook(stub, channel, "ANN")
     check(len(events.rows) == 1, "reusing the webhook records nothing")
     stub._webhook_cache[2] = Hook(gone=True)
-    await FeedCog._get_or_create_webhook(stub, channel, "ANN")
+    await FeedCog.get_or_create_webhook(stub, channel, "ANN")
     check("was deleted" in events.rows[-1]["message"], "a deleted webhook being replaced is recorded")
+    check(all(r["source"] == "bot" and r["actor_id"] is None for r in events.rows),
+          "webhooks the bot makes while posting have no actor")
+    admin = types.SimpleNamespace(id=7, display_name="Admin")
+    preview_channel = types.SimpleNamespace(id=3, name="news", guild=types.SimpleNamespace(id=1),
+                                            create_webhook=create_webhook)
+    await FeedCog.get_or_create_webhook(stub, preview_channel, "ANN", actor=admin)
+    check(events.rows[-1]["kind"] == "webhook_created" and events.rows[-1]["source"] == "discord"
+          and events.rows[-1]["actor_id"] == 7 and events.rows[-1]["actor_name"] == "Admin",
+          "a webhook made for an admin's /feeds preview names the admin")
 
     print("recording never raises")
     rec = Records()

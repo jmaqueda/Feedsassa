@@ -133,6 +133,11 @@ An install from before migration 004 should run it once (it clears webhook URLs
 typed into an old panel field and drops an unused table):
 `sudo docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < ~/feedsassa/db/migrations/004_clear_webhook_urls_drop_analytics.sql`
 
+Migration 005 is optional and drops two tables nothing uses (per-server
+timezones, entry hashes). Run it after the update, not before:
+`sudo docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 < ~/feedsassa/db/migrations/005_drop_unused_tables.sql`
+Older versions also kept a `data/cache` folder, which can be deleted.
+
 ## 5. Security notes
 
 - Secrets live only in `.env` on the server (`chmod 600`, git-ignored).
@@ -154,3 +159,4 @@ typed into an old panel field and drops an unused table):
 | Bot exits with "Directory is not writable: logs" | `sudo chown -R 1000:1000 ~/feedsassa/logs ~/feedsassa/data` (the bot runs as UID 1000) |
 | The script stops with "No input" | Run it in an interactive session: `ssh -t user@server bash ~/feedsassa/deploy/setup-ubuntu.sh` |
 | Bot can't post in a channel | It needs Manage Webhooks there; the web panel's Log says which channel and why. |
+| Is the bot connected? | `cat ~/feedsassa/data/status.json`: gateway status, loaded cogs, counters and recent warnings, updated by the running bot. |

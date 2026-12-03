@@ -1,8 +1,8 @@
-"""Lightweight aiohttp API server for Dashboard user/bot lookups.
+"""Lightweight aiohttp API server for the web panel.
 
-Shares the bot's asyncio event loop. Exposes Discord-dependent endpoints
-(text channels, user names, DM send) that the web panel can't serve from
-the database alone.
+Shares the bot's asyncio event loop. Exposes the Discord-dependent endpoints
+the panel can't serve from the database alone: a server's text channels,
+whether a user is still an admin there, and sending a feedback reply by DM.
 """
 
 from __future__ import annotations
@@ -35,66 +35,6 @@ def _cache_set(key: str, value: Any) -> None:
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
-_USER_TTL = 3600  # seconds; names and avatars change rarely
-
-
-async def _user_info(bot: Any, user_id: int) -> dict[str, str | None]:
-    """Look up user name + avatar URL from Discord. Returns None values on miss.
-
-    The bot runs without the members intent, so most users aren't in the
-    client cache: fall back to the REST API (as handle_dm does) and cache the
-    result, unknown accounts included, for an hour.
-    """
-    miss: dict[str, str | None] = {"user_name": None, "user_avatar_url": None}
-    key = f"user:{user_id}"
-    entry = _guild_cache.get(key)
-    if entry and time.time() - entry[0] < _USER_TTL:
-        return entry[1]
-    try:
-        user = bot.get_user(user_id)
-        source = "client cache"
-        if user is None:
-            user = await bot.fetch_user(user_id)
-            source = "REST"
-        name = user.display_name or user.name
-        avatar = str(user.avatar.url) if user.avatar else str(user.default_avatar.url)
-        info: dict[str, str | None] = {"user_name": name, "user_avatar_url": avatar}
-        log.debug("User %s looked up via %s", user_id, source)
-    except discord.NotFound:
-        log.debug("User %s not found; caching the miss", user_id)
-        info = miss
-    except Exception as exc:
-        log.debug("User %s lookup failed, not cached: %r", user_id, exc)
-        return miss  # transient (network, rate limit): don't cache
-    _cache_set(key, info)
-    return info
-
-
-def _bot_avatar(bot: Any) -> str | None:
-    """Return the bot's avatar URL, or None."""
-    try:
-        if bot.user and bot.user.avatar:
-            return str(bot.user.avatar.url)
-    except Exception:
-        pass
-    return None
-
-
-def _guild_data(bot: Any, guild_id: int) -> dict | None:
-    """Get basic guild info."""
-    guild = bot.get_guild(guild_id)
-    if not guild:
-        return None
-    return {
-        "id": str(guild.id),
-        "name": guild.name,
-        "icon_url": str(guild.icon.url) if guild.icon else None,
-        "member_count": guild.member_count,
-        "channels_count": len(guild.channels),
-        "roles_count": len(guild.roles),
-    }
-
-
 def _guild_channels(bot: Any, guild_id: int) -> list[dict] | None:
     """List text channels for a guild."""
     guild = bot.get_guild(guild_id)
@@ -112,63 +52,7 @@ def _guild_channels(bot: Any, guild_id: int) -> list[dict] | None:
     return channels
 
 
-# ── Route handlers ───────────────────────────────────────────────────────
-
-async def handle_bot_avatar(request: web.Request) -> web.Response:
-    bot = request.app["bot"]
-    return web.json_response({"bot_avatar_url": _bot_avatar(bot)})
-
-
-async def handle_user_info(request: web.Request) -> web.Response:
-    """GET /api/bot/user/{user_id} → {user_name, user_avatar_url}"""
-    bot = request.app["bot"]
-    try:
-        user_id = int(request.match_info["user_id"])
-    except (ValueError, KeyError):
-        return web.json_response({"error": "invalid user_id"}, status=400)
-
-    info = await _user_info(bot, user_id)
-    return web.json_response(info)
-
-
-async def handle_users_batch(request: web.Request) -> web.Response:
-    """GET /api/bot/users?ids=1,2,3 → {id: {user_name, user_avatar_url}}"""
-    bot = request.app["bot"]
-    ids_str = request.query.get("ids", "")
-    if not ids_str:
-        return web.json_response({"error": "missing ids"}, status=400)
-
-    result: dict[str, dict[str, str | None]] = {}
-    for part in ids_str.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            uid = int(part)
-        except ValueError:
-            continue
-        result[str(uid)] = await _user_info(bot, uid)
-
-    return web.json_response(result)
-
-
 # ── Guild data handlers ──────────────────────────────────────────────────
-
-async def handle_guild_info(request: web.Request) -> web.Response:
-    bot = request.app["bot"]
-    try:
-        guild_id = int(request.match_info["guild_id"])
-    except (ValueError, KeyError):
-        return web.json_response({"error": "invalid guild_id"}, status=400)
-    cache_key = f"guild:{guild_id}"
-    data = _cache_get(cache_key)
-    if data is None:
-        data = _guild_data(bot, guild_id)
-        if data is None:
-            return web.json_response({"error": "guild not found"}, status=404)
-        _cache_set(cache_key, data)
-    return web.json_response(data)
-
 
 async def handle_guild_channels(request: web.Request) -> web.Response:
     bot = request.app["bot"]
@@ -308,11 +192,7 @@ def create_app(bot: Any) -> web.Application:
     app = web.Application()
     app["bot"] = bot
 
-    app.router.add_get("/api/bot/avatar", handle_bot_avatar)
-    app.router.add_get("/api/bot/user/{user_id}", handle_user_info)
-    app.router.add_get("/api/bot/users", handle_users_batch)
     app.router.add_post("/api/bot/dm", handle_dm)
-    app.router.add_get("/api/bot/guild/{guild_id}", handle_guild_info)
     app.router.add_get("/api/bot/guild/{guild_id}/channels", handle_guild_channels)
     app.router.add_get("/api/bot/guild/{guild_id}/admin/{user_id}", handle_guild_admin)
 

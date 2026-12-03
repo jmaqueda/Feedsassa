@@ -4,7 +4,6 @@ Run: DISCORD_TOKEN=x DB_PASSWORD=x python3 test_video.py /path/to/Tausendsassa
 """
 import asyncio
 import email.utils
-import json
 import logging
 import sys
 import types
@@ -251,8 +250,8 @@ async def post_tests():
     async def _hook(ch, name):
         return hook
 
-    stub = types.SimpleNamespace(log=logging.getLogger("t"), media_downloader=None,
-                                 bot=types.SimpleNamespace(db=DB), _get_session=_sess, _get_or_create_webhook=_hook)
+    stub = types.SimpleNamespace(log=logging.getLogger("t"),
+                                 bot=types.SimpleNamespace(db=DB), _get_session=_sess, get_or_create_webhook=_hook)
     stub._post_video_followup = types.MethodType(FeedCog._post_video_followup, stub)
     stub._post_raw_video_url = types.MethodType(FeedCog._post_raw_video_url, stub)
     ch = types.SimpleNamespace(id=42)

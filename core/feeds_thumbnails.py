@@ -3,7 +3,6 @@ from html import unescape
 from typing import Any, Optional
 import requests
 import re
-import feedparser
 from urllib.parse import urljoin, urlparse
 
 from core.feeds_video import is_x_status, remember_page_video

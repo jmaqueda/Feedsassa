@@ -1,12 +1,11 @@
 """
-Repository for guild and timezone operations.
+Repository for guild operations.
 """
 
 from typing import List, Optional
-from datetime import datetime
 
 from db.repositories.base import BaseRepository
-from db.models import Guild, GuildTimezone
+from db.models import Guild
 
 
 class GuildRepository(BaseRepository):
@@ -54,32 +53,3 @@ class GuildRepository(BaseRepository):
             guild_id
         )
         return result == "DELETE 1"
-
-    # Timezone operations
-
-    async def get_timezone(self, guild_id: int) -> str:
-        """Get timezone for a guild, defaulting to Europe/Berlin."""
-        row = await self.fetchrow(
-            "SELECT timezone FROM guild_timezones WHERE guild_id = $1",
-            guild_id
-        )
-        return row['timezone'] if row else 'Europe/Berlin'
-
-    async def set_timezone(self, guild_id: int, timezone: str) -> None:
-        """Set timezone for a guild."""
-        # Ensure guild exists first
-        await self.ensure_exists(guild_id)
-
-        await self.execute(
-            """INSERT INTO guild_timezones (guild_id, timezone)
-               VALUES ($1, $2)
-               ON CONFLICT (guild_id) DO UPDATE SET
-                   timezone = $2,
-                   updated_at = NOW()""",
-            guild_id, timezone
-        )
-
-    async def get_all_timezones(self) -> dict:
-        """Get all guild timezones as a dict."""
-        rows = await self.fetch("SELECT guild_id, timezone FROM guild_timezones")
-        return {row['guild_id']: row['timezone'] for row in rows}

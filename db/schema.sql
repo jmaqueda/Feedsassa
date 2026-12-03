@@ -20,14 +20,6 @@ CREATE TABLE IF NOT EXISTS guilds (
     updated_at      TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Guild timezone configuration
-CREATE TABLE IF NOT EXISTS guild_timezones (
-    guild_id        BIGINT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
-    timezone        VARCHAR(64) NOT NULL DEFAULT 'Europe/Berlin',
-    created_at      TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at      TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
 -- ============================================
 -- RSS FEEDS
 -- ============================================
@@ -86,13 +78,6 @@ CREATE TABLE IF NOT EXISTS feed_cache (
     created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Global: Entry content hashes for change detection
-CREATE TABLE IF NOT EXISTS entry_hashes (
-    guid                TEXT PRIMARY KEY,
-    content_hash        VARCHAR(32) NOT NULL,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
 -- Global: Webhook cache
 CREATE TABLE IF NOT EXISTS webhook_cache (
     channel_id          BIGINT PRIMARY KEY,
@@ -133,7 +118,7 @@ DO $$
 DECLARE
     t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['guilds', 'guild_timezones', 'feeds']
+    FOREACH t IN ARRAY ARRAY['guilds', 'feeds']
     LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS update_%s_updated_at ON %s', t, t);
         EXECUTE format('CREATE TRIGGER update_%s_updated_at
@@ -147,11 +132,9 @@ END $$;
 -- ============================================
 
 COMMENT ON TABLE guilds IS 'Discord server (guild) base information';
-COMMENT ON TABLE guild_timezones IS 'Per-guild timezone settings';
 COMMENT ON TABLE feeds IS 'RSS/Atom feed configurations';
 COMMENT ON TABLE posted_entries IS 'Tracks posted feed entries to prevent duplicates';
 COMMENT ON TABLE feed_cache IS 'HTTP caching for feed requests (ETag, Last-Modified)';
-COMMENT ON TABLE entry_hashes IS 'Content hashes for feed entry change detection';
 COMMENT ON TABLE webhook_cache IS 'Cached Discord webhook information per channel';
 
 -- Feedback / contact form submissions (from /feedback and the feed card Feedback button)

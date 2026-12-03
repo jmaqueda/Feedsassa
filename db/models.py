@@ -3,9 +3,9 @@ Data models for the Tausendsassa database.
 Uses dataclasses for type safety and easy serialization.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, Dict, Any
 import json
 
 
@@ -26,20 +26,6 @@ class Guild:
             joined_at=record.get('joined_at'),
             created_at=record.get('created_at'),
             updated_at=record.get('updated_at'),
-        )
-
-
-@dataclass
-class GuildTimezone:
-    """Per-guild timezone setting."""
-    guild_id: int
-    timezone: str = 'Europe/Berlin'
-
-    @classmethod
-    def from_record(cls, record) -> 'GuildTimezone':
-        return cls(
-            guild_id=record['guild_id'],
-            timezone=record['timezone'],
         )
 
 

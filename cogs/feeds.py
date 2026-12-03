@@ -2,9 +2,8 @@
 
 import asyncio
 import io
-import os
 from datetime import datetime
-from typing import Dict, Optional, List
+from typing import Any, Dict, Optional, List
 import json
 
 import discord
@@ -17,14 +16,18 @@ from core import feeds_rss as rss
 from core.feeds_config import (
     POLL_INTERVAL_MINUTES, FAILURE_THRESHOLD,
 )
-from core.retry_handler import retry_handler
-from core.config import config
-from core.validation import ConfigValidator
-from core.timezone_util import get_current_time, get_current_timestamp
 from core import feed_events
 from core import feeds_cv2
 from core import feeds_video
 from discord.webhook.async_ import _WebhookState
+
+
+def _guild_id_of(channel) -> Optional[int]:
+    """The ID of the server a channel is in; None for a DM or a stub without one.
+
+    bot.get_channel() searches every server the bot is in, so callers compare
+    this with the feed's own server before posting there."""
+    return getattr(getattr(channel, "guild", None), "id", None)
 
 
 class FeedCog(commands.Cog):
@@ -48,18 +51,6 @@ class FeedCog(commands.Cog):
 
         # HTTP session for feed fetching
         self._session: Optional[aiohttp.ClientSession] = None
-
-        # Start retry handler
-        retry_handler.start_cleanup_task()
-
-        # Cookie-authenticated media downloader (Reddit galleries, RedGifs)
-        cookie_path = os.environ.get("COOKIES_PATH", "/app/data/cookies.txt")
-        try:
-            from core.media_downloader import get_downloader
-            self.media_downloader = get_downloader(cookie_path)
-        except Exception:
-            self.media_downloader = None
-            self.log.warning("media_downloader not available")
 
     async def cog_load(self):
         """Load configuration from database and start tasks"""
@@ -221,7 +212,7 @@ class FeedCog(commands.Cog):
             return
         channel = self.bot.get_channel(channel_id)
         # get_channel() searches every server: only post inside this one.
-        if channel is None or getattr(getattr(channel, "guild", None), "id", None) != int(guild_id):
+        if channel is None or _guild_id_of(channel) != int(guild_id):
             self.log.warning("Monitor channel %s of guild %s is gone or not in that server",
                              channel_id, guild_id)
             return
@@ -284,8 +275,6 @@ class FeedCog(commands.Cog):
             "name": feed.name,
             "feed_url": feed.feed_url,
             "channel_id": feed.channel_id,
-            "webhook_url": feed.webhook_url,
-            "username": feed.username,
             "avatar_url": feed.avatar_url,
             "color": color,
             "max_items": feed.max_items,
@@ -475,9 +464,11 @@ class FeedCog(commands.Cog):
         if self.bot.db:
             await self.bot.db.cache.delete_webhook(channel_id)
 
-    async def _get_or_create_webhook(self, channel: discord.TextChannel,
-                                      feed_name: str) -> Optional[discord.Webhook]:
-        """Get webhook for channel from cache or create new one"""
+    async def get_or_create_webhook(self, channel: discord.TextChannel, feed_name: str,
+                                    actor: Any = None) -> Optional[discord.Webhook]:
+        """The channel's feed webhook, from the cache or newly created; None if the
+        bot can't create one. actor: the admin behind it (the /feeds preview), for
+        the Log entry; None when the bot posts on its own."""
         webhook = None
 
         replaced = False
@@ -505,7 +496,7 @@ class FeedCog(commands.Cog):
                 self._webhook_denied.discard(channel.id)
                 await self._save_webhook(channel.id, webhook)
                 self.log.info(f"Created new webhook for channel #{channel.name}")
-                guild_id = getattr(getattr(channel, "guild", None), "id", None)
+                guild_id = _guild_id_of(channel)
                 if guild_id:
                     await feed_events.record(
                         self.bot.db, guild_id, "info", "webhook_created",
@@ -513,7 +504,7 @@ class FeedCog(commands.Cog):
                          if replaced else
                          f"Created a webhook in #{channel.name} so feeds there post with their own "
                          f"name and avatar (listed under the channel's Integrations)."),
-                        {"name": feed_name})
+                        {"name": feed_name}, actor=actor)
             except discord.Forbidden:
                 self._webhook_denied.add(channel.id)
                 self.log.error(f"No permission to create webhook in #{channel.name}")
@@ -699,7 +690,7 @@ class FeedCog(commands.Cog):
                     message_id, old_channel_id = message_info
                     if old_channel_id == channel.id:
                         try:
-                            webhook = await self._get_or_create_webhook(channel, name)
+                            webhook = await self.get_or_create_webhook(channel, name)
                             if webhook:
                                 await webhook.edit_message(message_id, embed=embed)
                                 self.log.info("Updated existing embed for %s", name)
@@ -710,7 +701,7 @@ class FeedCog(commands.Cog):
                             self.log.warning("Failed to update message for %s: %s", name, ex)
 
                 # Post new message
-                webhook = await self._get_or_create_webhook(channel, name)
+                webhook = await self.get_or_create_webhook(channel, name)
                 if webhook:
                     msg = await webhook.send(
                         embed=embed,
@@ -779,8 +770,8 @@ class FeedCog(commands.Cog):
                 message_info = e.get("message_info")
                 guid = e.get("guid")
                 entry_link = e.get("entry_link")
-                # Video/GIF hosts: detect and handle. RedGifs gets CV2 attachment,
-                # other hosts (Imgur/Giphy/Tenor) post raw URL for Discord auto-embed.
+                # Video/GIF hosts (Imgur/Giphy/Tenor) post the raw URL for Discord's
+                # auto-embed. RedGifs entries get a normal card instead.
                 video_url = feeds_cv2.find_raw_video_url(e, entry_link)
                 is_redgifs = video_url and "redgifs.com" in video_url
                 if video_url and not is_redgifs:
@@ -799,24 +790,18 @@ class FeedCog(commands.Cog):
                         # p+u == 0 would count toward poll_loop's feed auto-delete.
                         updates_made += 1
                     continue
-                # Collect images: cookie-based Reddit gallery + RedGifs
+                # Collect images: Reddit gallery (JSON API) or Bluesky post images
                 gallery_images = None
                 attach_files = None
                 if entry_link:
-                    if self.media_downloader and "reddit.com" in entry_link and int(guild_id) == 694270970558546051:
+                    if "reddit.com" in entry_link:
+                        gallery_images = await feeds_cv2.fetch_gallery_images(entry_link)
+                    elif "bsky.app" in entry_link:
                         try:
-                            gallery_images, attach_files = await self.media_downloader.resolve_entry_media(e, entry_link)
+                            from core.feeds_thumbnails import get_image_urls
+                            gallery_images = get_image_urls(entry_link)
                         except Exception:
                             pass
-                    if not gallery_images:
-                        if "reddit.com" in entry_link:
-                            gallery_images = await feeds_cv2.fetch_gallery_images(entry_link)
-                        elif "bsky.app" in entry_link:
-                            try:
-                                from core.feeds_thumbnails import get_image_urls
-                                gallery_images = get_image_urls(entry_link)
-                            except Exception:
-                                pass
 
                 # Hosts Discord can't hotlink (e.g. ANN behind Cloudflare): download
                 # the image and upload it, or drop it rather than show a broken tile.
@@ -857,7 +842,7 @@ class FeedCog(commands.Cog):
                     if old_channel_id == channel.id:
                         webhook = None
                         try:
-                            webhook = await self._get_or_create_webhook(channel, name)
+                            webhook = await self.get_or_create_webhook(channel, name)
                             if webhook:
                                 edit_kwargs = dict(view=view)
                                 if attach_files:
@@ -886,7 +871,7 @@ class FeedCog(commands.Cog):
                                 pass
 
                 # Post new CV2 message via webhook
-                webhook = await self._get_or_create_webhook(channel, name)
+                webhook = await self.get_or_create_webhook(channel, name)
                 # Convert attachment refs to discord.File objects
                 files = _make_files()
                 if webhook:
@@ -950,7 +935,7 @@ class FeedCog(commands.Cog):
                 video_url = await feeds_video.resolve_site_video(entry_link, await self._get_session())
             if not video_url:
                 return
-            webhook = await self._get_or_create_webhook(channel, name)
+            webhook = await self.get_or_create_webhook(channel, name)
             if webhook:
                 msg = await webhook.send(content=video_url, username=name,
                                          avatar_url=feed_cfg.get("avatar_url"), wait=True)
@@ -964,7 +949,7 @@ class FeedCog(commands.Cog):
                     self.log.warning("Publish failed for %s video: %s", name, exc)
         except Exception as exc:
             self.log.warning("Video follow-up failed for %s", name, exc_info=True)
-            guild_id = getattr(getattr(channel, "guild", None), "id", None)
+            guild_id = _guild_id_of(channel)
             if guild_id:
                 await feed_events.record(
                     self.bot.db, guild_id, "warning", "video_failed",
@@ -984,7 +969,7 @@ class FeedCog(commands.Cog):
             old_msg_id, old_channel_id = message_info
             if old_channel_id == channel.id:
                 try:
-                    webhook = await self._get_or_create_webhook(channel, name)
+                    webhook = await self.get_or_create_webhook(channel, name)
                     if webhook:
                         await webhook.delete_message(old_msg_id)
                     else:
@@ -992,7 +977,7 @@ class FeedCog(commands.Cog):
                         await old_msg.delete()
                 except Exception:
                     pass
-        webhook = await self._get_or_create_webhook(channel, name)
+        webhook = await self.get_or_create_webhook(channel, name)
         if webhook:
             msg = await webhook.send(content=video_url, username=name,
                                      avatar_url=feed_cfg.get("avatar_url"), wait=True)
@@ -1102,7 +1087,7 @@ class FeedCog(commands.Cog):
         channel = self.bot.get_channel(channel_id) if channel_id else None
         if channel is None:
             return None, f"channel {channel_id} doesn't exist or the bot can't see it"
-        if getattr(getattr(channel, "guild", None), "id", None) != int(guild_id):
+        if _guild_id_of(channel) != int(guild_id):
             return None, f"channel {channel_id} belongs to another server"
         return channel, None
 

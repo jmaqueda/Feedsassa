@@ -3,7 +3,6 @@ Repository for cache operations (webhooks, feed cache, entry hashes).
 """
 
 from typing import Optional, Dict, Any
-from datetime import datetime
 
 from db.repositories.base import BaseRepository
 from db.models import WebhookCache, FeedCache
@@ -141,60 +140,3 @@ class CacheRepository(BaseRepository):
                 'last_check': row['last_check'].isoformat() if row['last_check'] else None,
             }
         return result
-
-    # ==========================================
-    # Entry Hashes (for change detection)
-    # ==========================================
-
-    async def get_entry_hash(self, guid: str) -> Optional[str]:
-        """Get content hash for an entry."""
-        result = await self.fetchval(
-            "SELECT content_hash FROM entry_hashes WHERE guid = $1",
-            guid
-        )
-        return result
-
-    async def set_entry_hash(self, guid: str, content_hash: str) -> None:
-        """Set content hash for an entry."""
-        await self.execute(
-            """INSERT INTO entry_hashes (guid, content_hash)
-               VALUES ($1, $2)
-               ON CONFLICT (guid) DO UPDATE SET content_hash = $2""",
-            guid, content_hash
-        )
-
-    async def delete_entry_hash(self, guid: str) -> bool:
-        """Delete an entry hash."""
-        result = await self.execute(
-            "DELETE FROM entry_hashes WHERE guid = $1",
-            guid
-        )
-        return result == "DELETE 1"
-
-    async def get_all_entry_hashes(self) -> Dict[str, str]:
-        """Get all entry hashes as a dictionary."""
-        rows = await self.fetch("SELECT guid, content_hash FROM entry_hashes")
-        return {row['guid']: row['content_hash'] for row in rows}
-
-    async def set_many_entry_hashes(self, hashes: Dict[str, str]) -> None:
-        """Set multiple entry hashes at once."""
-        if not hashes:
-            return
-
-        # Use executemany for efficiency
-        await self.executemany(
-            """INSERT INTO entry_hashes (guid, content_hash)
-               VALUES ($1, $2)
-               ON CONFLICT (guid) DO UPDATE SET content_hash = $2""",
-            [(guid, hash_) for guid, hash_ in hashes.items()]
-        )
-
-    async def cleanup_old_hashes(self, days: int = 30) -> int:
-        """Remove old entry hashes."""
-        result = await self.execute(
-            f"DELETE FROM entry_hashes WHERE created_at < NOW() - INTERVAL '{days} days'"
-        )
-        try:
-            return int(result.split()[-1])
-        except (ValueError, IndexError):
-            return 0

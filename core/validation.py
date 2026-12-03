@@ -2,7 +2,7 @@
 import os
 import re
 import logging
-from typing import Dict, List, Tuple, Union, Any, Optional
+from typing import Dict, List, Tuple, Any
 from pathlib import Path
 import feedparser
 import requests
@@ -189,9 +189,6 @@ def run_full_validation() -> Dict[str, Any]:
         valid, msg = ConfigValidator.validate_numeric_config(max_age, "RSS_MAX_POST_AGE_SECONDS", min_val=60)
         add_result(valid, f"Max Post Age: {msg}")
 
-    test_guild = os.getenv("TEST_GUILD_ID", "").strip()
-    if test_guild and not test_guild.isdigit():
-        add_result(False, "Test Guild ID: must be a server ID (digits only) or empty")
     
     # Directory validation
     for dir_name in ["logs"]:

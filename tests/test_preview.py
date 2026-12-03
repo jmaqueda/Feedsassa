@@ -19,6 +19,7 @@ from core.feeds_rss import DESCRIPTION_MAX_CHARS
 
 ok_count = 0
 BOT = types.SimpleNamespace(id=1)
+ADMIN = types.SimpleNamespace(id=7, display_name="Admin")
 OTHER = types.SimpleNamespace(id=2)
 
 RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
@@ -91,6 +92,7 @@ def interaction(channel):
     inter = types.SimpleNamespace(
         guild=types.SimpleNamespace(get_channel=lambda cid: channel if cid == channel.id else None),
         client=types.SimpleNamespace(user=BOT),
+        user=ADMIN,
         response=types.SimpleNamespace(defer=defer, send_message=send_message),
         followup=types.SimpleNamespace(send=followup_send),
     )
@@ -123,16 +125,17 @@ async def main():
         feed_hook = FeedHook()
         asked = []
 
-        async def get_or_create(ch, name):
-            asked.append((ch.id, name))
+        async def get_or_create(ch, name, actor=None):
+            asked.append((ch.id, name, actor))
             return feed_hook
 
-        cog = types.SimpleNamespace(_get_or_create_webhook=get_or_create)
+        cog = types.SimpleNamespace(get_or_create_webhook=get_or_create)
         layout = _PreviewLayout(cog, "rss", "ANN", url, "https://example.com/a.png", "ANN")
         layout.channel_id = channel.id
         inter, followups = interaction(channel)
         await layout.create_preview(inter)
-        check(asked == [(42, "ANN")], "asks the cog for the channel's feed webhook: %s" % asked)
+        check(asked == [(42, "ANN", ADMIN)],
+              "asks the cog for the channel's feed webhook, naming the admin for the Log: %s" % asked)
         check(old.deleted, "removes a leftover Preview-* webhook first")
         check(len(feed_hook.sent) == 1 and feed_hook.sent[0][0]["username"] == "ANN"
               and feed_hook.sent[0][0]["avatar_url"] == "https://example.com/a.png",
@@ -151,10 +154,10 @@ async def main():
 
         print("no webhook permission")
 
-        async def none(ch, name):
+        async def none(ch, name, actor=None):
             return None
 
-        layout = _PreviewLayout(types.SimpleNamespace(_get_or_create_webhook=none), "rss", "ANN", url, None, "ANN")
+        layout = _PreviewLayout(types.SimpleNamespace(get_or_create_webhook=none), "rss", "ANN", url, None, "ANN")
         layout.channel_id = channel.id
         inter, followups = interaction(channel)
         await layout.create_preview(inter)

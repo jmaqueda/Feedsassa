@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from io import BytesIO
 from typing import Any
 from urllib.parse import urlparse

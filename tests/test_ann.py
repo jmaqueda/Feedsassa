@@ -4,7 +4,6 @@ Run: python3 /home/claude/tests/test_ann.py /path/to/Tausendsassa
 """
 import asyncio
 import email.utils
-import io
 import sys
 import types
 from datetime import datetime, timezone
@@ -195,7 +194,6 @@ async def test_post_cv2():
         hook = Hook()
         stub = types.SimpleNamespace(
             log=__import__("logging").getLogger("t"),
-            media_downloader=None,
             bot=types.SimpleNamespace(db=fake_db()),
         )
 
@@ -206,7 +204,7 @@ async def test_post_cv2():
             return stub.hook
 
         stub._get_session = get_session
-        stub._get_or_create_webhook = get_hook
+        stub.get_or_create_webhook = get_hook
         stub._post_raw_video_url = None
         stub._post_video_followup = types.MethodType(FeedsCog._post_video_followup, stub)
         stub.hook = hook

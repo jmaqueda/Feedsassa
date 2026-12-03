@@ -11,7 +11,6 @@ idna==3.10
 multidict==6.6.3
 propcache==0.3.2
 python-dotenv
-pytz==2025.2
 PyYAML==6.0.2
 requests==2.32.4
 sgmllib3k==1.0.0

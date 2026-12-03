@@ -4,7 +4,7 @@ Async RSS feed polling with database-backed state management.
 """
 from __future__ import annotations
 from datetime import datetime, timezone, timedelta
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Dict, List, Any, Optional
 from zoneinfo import ZoneInfo
 import re
 import hashlib
@@ -426,12 +426,7 @@ async def mark_entry_posted(guild_id: int, guid: str, message_id: int,
 
 async def cleanup_old_entries(guild_id: int, db) -> int:
     """Clean up old entries for a specific guild (older than 1 week)"""
-    deleted = await db.feeds.cleanup_old_entries(guild_id, days=7)
-
-    # Also cleanup old entry hashes
-    await db.cache.cleanup_old_hashes(days=30)
-
-    return deleted
+    return await db.feeds.cleanup_old_entries(guild_id, days=7)
 
 
 def _render_template(template: Dict[str, Any],
@@ -441,7 +436,6 @@ def _render_template(template: Dict[str, Any],
                      guild_id: int = None) -> Dict[str, Any]:
     """Render embed template with entry data"""
     from collections import defaultdict
-    from core.timezone_util import to_guild_timezone
 
     def _fmt(value: Any) -> Any:
         if isinstance(value, str):
@@ -457,11 +451,7 @@ def _render_template(template: Dict[str, Any],
             safe['link'] = entry.get('link', '')
             safe['thumbnail'] = thumb_url or ''
 
-            if guild_id:
-                guild_published = to_guild_timezone(published, guild_id)
-                safe['published_custom'] = guild_published.strftime("%d.%m.%Y %H:%M")
-            else:
-                safe['published_custom'] = published.astimezone(TZ).strftime("%d.%m.%Y %H:%M")
+            safe['published_custom'] = published.astimezone(TZ).strftime("%d.%m.%Y %H:%M")
             return value.format_map(safe)
         if isinstance(value, dict):
             return {k: _fmt(v) for k, v in value.items()}
