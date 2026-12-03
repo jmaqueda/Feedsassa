@@ -1,0 +1,135 @@
+# Deploying Feedsassa on an Ubuntu server
+
+This runs Feedsassa on a Linux server you already have (it happily shares one
+with, say, a Minecraft server) and publishes the web panel through a
+**Cloudflare Tunnel**: the server makes an outbound connection to Cloudflare,
+so no inbound port is opened and no certificate is managed on the server.
+
+```
+Discord  <── bot (outbound)
+Browser ──HTTPS──> Cloudflare ──tunnel (outbound from your server)──> web panel
+                                                                      │
+                                         bot ── PostgreSQL ───────────┘   (Docker, one private network)
+```
+
+**Footprint:** four containers (bot, web panel, PostgreSQL, cloudflared), about
+600–800 MB of RAM, ~2 GB of disk for the images, very little CPU. Nothing listens
+on a public port; the panel is bound to `127.0.0.1` (port 8081, or the next free
+one if something else uses it). It uses its own Docker network and container
+names, so it doesn't touch other services.
+
+## 1. Before you start (once)
+
+### A domain on Cloudflare
+Buy one at [Cloudflare Registrar](https://www.cloudflare.com/products/registrar/)
+(at-cost pricing), or add a domain you own to Cloudflare and switch its
+nameservers there. The panel will live on a subdomain, e.g. `panel.example.com`.
+
+### A Discord application for the public bot
+In the [Developer Portal](https://discord.com/developers/applications), create a
+**new** application. Keep your test bot separate: one token must never run in
+two places.
+- **Bot** page: Reset Token and copy it. No privileged intents are needed.
+- **General Information**: copy the Application ID.
+- **OAuth2** page: Reset Secret and copy the client secret.
+
+### A Cloudflare Tunnel
+1. Cloudflare dashboard → **Zero Trust** → **Networks** → **Tunnels** →
+   **Create a tunnel** → **Cloudflared**. Name it `feedsassa`.
+2. On the connector step, pick **Docker** and copy the token: the long value
+   after `--token` (starts with `eyJ`). Don't run the command shown; the setup
+   script runs cloudflared for you.
+3. **Public Hostname** → add one:
+   - Subdomain `panel`, Domain your domain
+   - Service type **HTTP**, URL **`webapp:8081`**
+   
+   `webapp` is the panel's name on the Docker network that cloudflared joins.
+
+## 2. Install
+
+On the server, as a user with `sudo`:
+
+```bash
+git clone https://github.com/jmaqueda/Feedsassa.git ~/feedsassa
+bash ~/feedsassa/deploy/setup-ubuntu.sh
+```
+
+The script:
+1. installs Docker Engine and the Compose plugin from Docker's apt repository,
+   if they're missing (an existing Docker install is reused);
+2. asks for the bot token, application ID, client secret, your Discord user ID,
+   the panel hostname and the tunnel token (secrets are typed hidden), and
+   writes them to `~/feedsassa/.env` (mode 600), generating the database
+   password and session key;
+3. builds and starts the containers;
+4. installs a nightly database backup (`/etc/cron.d/feedsassa-backup`);
+5. checks that the panel answers, the bot logged in and the tunnel connected,
+   and prints the remaining steps.
+
+Then:
+- **Discord Developer Portal → OAuth2 → Redirects**: add
+  `https://panel.example.com/auth/callback`.
+- **Invite the bot** with the link the script prints (View Channels, Send
+  Messages, Embed Links, Attach Files, Manage Webhooks; add Manage Messages to
+  publish posts in announcement channels).
+- Open `https://panel.example.com` and log in with Discord.
+
+## 3. Day to day
+
+| Task | Command |
+|---|---|
+| Update to the latest code | `bash ~/feedsassa/deploy/setup-ubuntu.sh` |
+| Status | `cd ~/feedsassa && sudo docker compose ps` |
+| Bot log | `sudo docker logs -f tausendsassa-bot` |
+| Panel / tunnel log | `sudo docker logs tausendsassa-webapp` / `sudo docker logs tausendsassa-tunnel` |
+| Restart everything | `cd ~/feedsassa && sudo docker compose restart` |
+| Stop / start | `sudo docker compose stop` / `sudo docker compose up -d` (in `~/feedsassa`) |
+| More detailed logs | set `LOG_LEVEL=DEBUG` in `.env`, then `sudo docker compose up -d` |
+
+The script never overwrites `.env`. To change a setting, edit `.env` and run
+`sudo docker compose up -d` in `~/feedsassa`.
+
+## 4. Backups and restore
+
+Nightly dumps go to `/var/backups/feedsassa` (root-only, 14 days kept, log in
+`/var/log/feedsassa-backup.log`). They contain everything in the database,
+including cached webhook tokens, so keep copies off the server somewhere
+private as well. Take one now with `sudo ~/feedsassa/deploy/backup.sh`.
+
+Restore a dump (replaces the current database):
+
+```bash
+cd ~/feedsassa
+sudo docker compose stop bot webapp
+sudo docker exec tausendsassa-db psql -U tausendsassa -d postgres \
+  -c "DROP DATABASE tausendsassa;" -c "CREATE DATABASE tausendsassa OWNER tausendsassa;"
+gunzip -c /var/backups/feedsassa/feedsassa-YYYYMMDD-HHMMSS.sql.gz \
+  | sudo docker exec -i tausendsassa-db psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1
+sudo docker compose start bot webapp
+```
+
+### Bringing your feeds over from another machine (optional)
+On the old machine: `docker exec tausendsassa-db pg_dump -U tausendsassa -d tausendsassa --no-owner | gzip > feedsassa.sql.gz`,
+copy the file to the server, then restore it as above. A database from upstream
+Tausendsassa also needs `db/migrations/002_bot_events.sql` (see the README).
+
+## 5. Security notes
+
+- Secrets live only in `.env` on the server (`chmod 600`, git-ignored).
+- No inbound ports: the bot connects out to Discord, the tunnel out to
+  Cloudflare. Docker's published ports bypass UFW, which is why the panel is
+  bound to `127.0.0.1` only; keep it that way.
+- The panel already requires Discord login and only shows servers you
+  administer. For extra protection, Cloudflare Access can put a login in front
+  of it (note that other servers' admins would then need access too).
+- Keep the server patched (`unattended-upgrades`) and SSH key-only.
+
+## 6. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Cloudflare shows error 1033 / tunnel down | `sudo docker logs tausendsassa-tunnel`: usually a wrong or revoked token. Fix `CLOUDFLARE_TUNNEL_TOKEN` in `.env`, then `sudo docker compose up -d`. |
+| Cloudflare shows 502 | The public hostname's service must be `HTTP` + `webapp:8081`; check `sudo docker compose ps` that the panel is up. |
+| Discord login says "Invalid OAuth2 redirect_uri" | The redirect in the Developer Portal must be exactly `https://<your hostname>/auth/callback`, matching `WEBAPP_BASE_URL`. |
+| Bot exits with "Directory logs not writable" | `sudo chown -R 1000:1000 ~/feedsassa/logs ~/feedsassa/data` |
+| Bot can't post in a channel | It needs Manage Webhooks there; the web panel's Log says which channel and why. |

@@ -92,10 +92,15 @@ tests/              Standalone test scripts
 | Container | Role | Port |
 |:---|:---|:---|
 | `tausendsassa-bot` | Discord bot and internal API | 8090 (internal only) |
-| `tausendsassa-webapp` | Web panel | 8081 (published) |
+| `tausendsassa-webapp` | Web panel | 8081 on `127.0.0.1` only |
 | `tausendsassa-db` | PostgreSQL 16 | none |
+| `tausendsassa-tunnel` | Cloudflare Tunnel (optional, `COMPOSE_PROFILES=tunnel`) | none (outbound only) |
 
 ## Setup
+
+**Running it on a server?** See [DEPLOY.md](DEPLOY.md): one script sets it up on
+Ubuntu, with the web panel published through a Cloudflare Tunnel (no open
+ports). The steps below are the manual setup, e.g. for local testing.
 
 ### Prerequisites
 

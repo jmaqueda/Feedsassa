@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # PostgreSQL Database
   postgres:
@@ -94,8 +92,28 @@ services:
       - WEBAPP_SECRET_KEY=${WEBAPP_SECRET_KEY:?Secret key required}
       - WEBAPP_BASE_URL=${WEBAPP_BASE_URL:-http://localhost:8081}
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
+    # Localhost only: the panel is reached through the Cloudflare Tunnel (or a
+    # reverse proxy). Published ports bypass UFW, so never bind 0.0.0.0 here.
     ports:
-      - "8081:8081"
+      - "127.0.0.1:${WEBAPP_PORT:-8081}:8081"
+    networks:
+      - tausendsassa-network
+
+  # Cloudflare Tunnel: publishes the web panel over HTTPS through an outbound
+  # connection, so the server opens no inbound port. Enabled by
+  # COMPOSE_PROFILES=tunnel plus CLOUDFLARE_TUNNEL_TOKEN in .env; in the
+  # Cloudflare dashboard, route the panel's hostname to http://webapp:8081.
+  # See DEPLOY.md.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.7
+    container_name: tausendsassa-tunnel
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - webapp
     networks:
       - tausendsassa-network
 
