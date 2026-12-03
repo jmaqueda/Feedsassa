@@ -1,5 +1,6 @@
 # Virtual environment
 .venv/
+venv/
 
 # Backups
 backups/
@@ -7,28 +8,38 @@ backups/
 .backup/
 
 # Python cache
-*/__pycache__/
+__pycache__/
 *.pyc
 
 # Runtime directories
 logs/
-cogs/map_data/
-!cogs/map_data/ne*
 db/connect_to_db.sh
 data/
 
-# Environment and secrets
+# Environment and secrets. Only the template is tracked; every real value
+# (bot token, DB password, OAuth secret, session key) lives in .env.
 .env
+.env.*
+!.env.example
+cookies.txt
+*.pem
+*.key
+*.p12
+
+# Local overrides that may hold secrets or machine paths
+docker-compose.override.yml
+.claude/settings.local.json
 
 # Editor files
 *~
 *.swp
-
+.vscode/
+.idea/
 
 # OS files
 .DS_Store
+Thumbs.db
 
-# Avatar cache (Discord CDN proxy)
-cogs/map_data/avatar_cache/
+# Generated legal pages
 resources/privacy-policy.md
 resources/terms-of-service.md
