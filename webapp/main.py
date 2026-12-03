@@ -337,12 +337,6 @@ async def dashboard(request: Request, guild_id: int):
             "FROM feeds WHERE guild_id = $1 ORDER BY name",
             guild_id,
         )
-        calendars = await conn.fetch(
-            "SELECT id, ical_url, text_channel_id, voice_channel_id, "
-            "reminder_role_id, blacklist, whitelist "
-            "FROM calendars WHERE guild_id = $1",
-            guild_id,
-        )
         mod_config = await conn.fetchrow(
             "SELECT member_log_webhook, join_role_id FROM moderation_config WHERE guild_id = $1",
             guild_id,
@@ -392,13 +386,11 @@ async def dashboard(request: Request, guild_id: int):
 
     # Fetch Discord-side data from bot API (drops gracefully if bot unreachable)
     bot_channels = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/channels") or []
-    bot_voice_channels = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/voice-channels") or []
     bot_roles = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/roles") or []
     bot_webhooks = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/webhooks") or []
 
     # ID sets for stale-reference checking in dropdowns
     channel_id_set = {ch["id"] for ch in bot_channels}
-    voice_channel_id_set = {ch["id"] for ch in bot_voice_channels}
     role_id_set = {r["id"] for r in bot_roles}
     webhook_url_set = {wh["url"] for wh in bot_webhooks}
 
@@ -407,14 +399,11 @@ async def dashboard(request: Request, guild_id: int):
         "guild": dict(guild),
         "guild_id": guild_id,
         "feeds": [dict(f) for f in feeds],
-        "calendars": [dict(c) for c in calendars],
         "mod_config": dict(mod_config) if mod_config else None,
         "bot_channels": bot_channels,
-        "bot_voice_channels": bot_voice_channels,
         "bot_roles": bot_roles,
         "bot_webhooks": bot_webhooks,
         "channel_id_set": channel_id_set,
-        "voice_channel_id_set": voice_channel_id_set,
         "role_id_set": role_id_set,
         "webhook_url_set": webhook_url_set,
         "timezone": timezone,
@@ -519,73 +508,6 @@ async def feed_toggle(request: Request, guild_id: int, feed_id: int):
         await conn.execute(
             "UPDATE feeds SET enabled = NOT enabled WHERE id=$1 AND guild_id=$2",
             feed_id, guild_id,
-        )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
-# ── Calendar CRUD routes ──────────────────────────────────────────────────────
-
-@app.post("/guild/{guild_id}/calendars")
-async def calendar_create(
-    request: Request,
-    guild_id: int,
-    ical_url: str = Form(...),
-    text_channel_id: Optional[str] = Form(None),
-    voice_channel_id: Optional[str] = Form(None),
-    reminder_role_id: Optional[str] = Form(None),
-    blacklist: Optional[str] = Form(None),
-    whitelist: Optional[str] = Form(None),
-):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO calendars
-               (guild_id, ical_url, text_channel_id, voice_channel_id, reminder_role_id,
-                blacklist, whitelist)
-               VALUES ($1,$2,$3,$4,$5,$6,$7)""",
-            guild_id, ical_url,
-            int(text_channel_id) if text_channel_id else None,
-            int(voice_channel_id) if voice_channel_id else None,
-            int(reminder_role_id) if reminder_role_id else None,
-            blacklist or None, whitelist or None,
-        )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
-@app.post("/guild/{guild_id}/calendars/{cal_id}/update")
-async def calendar_update(
-    request: Request,
-    guild_id: int,
-    cal_id: int,
-    ical_url: str = Form(...),
-    text_channel_id: Optional[str] = Form(None),
-    voice_channel_id: Optional[str] = Form(None),
-    reminder_role_id: Optional[str] = Form(None),
-    blacklist: Optional[str] = Form(None),
-    whitelist: Optional[str] = Form(None),
-):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """UPDATE calendars SET ical_url=$1, text_channel_id=$2,
-               voice_channel_id=$3, reminder_role_id=$4, blacklist=$5, whitelist=$6
-               WHERE id=$7 AND guild_id=$8""",
-            ical_url,
-            int(text_channel_id) if text_channel_id else None,
-            int(voice_channel_id) if voice_channel_id else None,
-            int(reminder_role_id) if reminder_role_id else None,
-            blacklist or None, whitelist or None,
-            cal_id, guild_id,
-        )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
-@app.post("/guild/{guild_id}/calendars/{cal_id}/delete")
-async def calendar_delete(request: Request, guild_id: int, cal_id: int):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "DELETE FROM calendars WHERE id=$1 AND guild_id=$2", cal_id, guild_id
         )
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
