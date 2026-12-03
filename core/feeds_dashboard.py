@@ -366,11 +366,8 @@ class _ConfirmRemoveButton(discord.ui.Button):
 
 
 def _build_embed_template(name: str, url: str, color_hex: int) -> dict:
-    from core.feeds_config import (is_bluesky_feed_url, create_bluesky_embed_template,
-                                   create_standard_embed_template)
-    if is_bluesky_feed_url(url):
-        return create_bluesky_embed_template(name, color_hex)
-    return create_standard_embed_template(name, color_hex)
+    from core.feeds_config import embed_template_for
+    return embed_template_for(name, url, color_hex)
 
 
 # ── Edit existing feed ──────────────────────────────────────────────

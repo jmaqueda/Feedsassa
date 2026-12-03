@@ -93,6 +93,15 @@ def unit_tests():
           "[M1] lookalike host still ignored")
     check(fv.youtube_in_iframes('<iframe src="//www.youtube.com.evil.example/embed/abcdefghijk"></iframe>') is None,
           "[M1] youtube.com as a subdomain of another host ignored")
+    print("GIF hosts")
+    from core.feeds_cv2 import find_raw_video_url
+    check(find_raw_video_url({"description": "see https://i.imgur.com/abc123.gifv"}) ==
+          "https://i.imgur.com/abc123.gifv", "an Imgur GIF posts as a bare URL")
+    check(find_raw_video_url({"description": "see https://www.redgifs.com/watch/somegif"}) is None,
+          "a RedGifs link isn't a bare-URL host: the entry posts as a card")
+    check(find_raw_video_url({"description": "https://www.redgifs.com/watch/a https://media.giphy.com/x",
+                              "_raw_description": "https://giphy.com/gifs/funny-cat-abc"}) ==
+          "https://giphy.com/gifs/funny-cat-abc", "the raw description is searched too")
     print("X / FxEmbed")
     check(fv.x_fix_url("https://x.com/i/status/2127039627433541911") == "https://fixupx.com/i/status/2127039627433541911",
           "x.com/i/status (LiveChart form)")

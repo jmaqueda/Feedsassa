@@ -586,8 +586,9 @@ def _checked_channel(channel_id: str, channels: Optional[list]) -> tuple[Optiona
 
 
 def _new_feed_template(name: str, feed_url: str, color: int) -> dict:
-    """The embed template /feeds gives a new feed (core.feeds_config, which the
-    webapp can't import), as a CV2 card: the title comes from the entry."""
+    """The template /feeds gives a new feed, as a CV2 card whose title comes from
+    the entry: a copy of core.feeds_config.new_feed_template, which the webapp
+    image can't import. tests/test_panel_template.py checks they match."""
     template = {
         "title": "{title}",
         "description": "{description}",

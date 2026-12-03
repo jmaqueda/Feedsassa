@@ -10,6 +10,21 @@ def is_bluesky_feed_url(url: str) -> bool:
     """Check if the given URL is a Bluesky profile feed"""
     return "bsky.app/profile/" in url
 
+
+def embed_template_for(name: str, feed_url: str, color: int) -> dict:
+    """A feed's card template: Bluesky profiles get a fixed title and the post
+    text, every other feed the entry's title and description."""
+    if is_bluesky_feed_url(feed_url):
+        return create_bluesky_embed_template(name, color)
+    return create_standard_embed_template(name, color)
+
+
+def new_feed_template(name: str, feed_url: str, color: int) -> dict:
+    """What /feeds gives a new feed: its card template, as a Components V2 card.
+    The web panel keeps a copy (webapp.main._new_feed_template), since its image
+    has no bot code; tests/test_panel_template.py checks the two match."""
+    return {**embed_template_for(name, feed_url, color), "cv2": True}
+
 def create_bluesky_embed_template(name: str, default_color: int) -> dict:
     """Create a specialized embed template for Bluesky feeds"""
     return {

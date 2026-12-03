@@ -3,7 +3,9 @@
 A fork of [spa1teN/Tausendsassa](https://github.com/spa1teN/Tausendsassa)
 trimmed to **news feeds, feedback and the web panel** (map, calendar and
 moderation removed). discord.py 2.7.1, PostgreSQL 16 via asyncpg, FastAPI web
-panel, Docker Compose. Code, containers and UI still say "Tausendsassa".
+panel, Docker Compose. The web panel's header, login page and default tab title
+say "Feedsassa"; its footer credits Tausendsassa and its creator (keep that).
+Code, containers and the bot's own messages still say "Tausendsassa".
 
 `upstream` (spa1teN) has pushing disabled; `origin` is jmaqueda/Feedsassa.
 
@@ -178,9 +180,10 @@ webhook URLs or the IDs of anonymous feedback senders.
 `COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
 container (route the hostname to `http://webapp:8081`).
 `RSS_MAX_POST_AGE_SECONDS` (default 86400, at least 60) skips new entries older
-than that. `HTTP_TIMEOUT` (seconds) limits each feed request. Slash commands
-sync globally at startup. The `{published_custom}` template value is in
-Europe/Berlin time.
+than that. `HTTP_TIMEOUT` (seconds) limits each feed request, except URLs
+containing bluesky, bbc or postillon, which get 90
+(`config.feed_specific_timeouts`). Slash commands sync globally at startup.
+The `{published_custom}` template value is in Europe/Berlin time.
 
 `.env` is git-ignored and must never be committed.
 
@@ -196,7 +199,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
 `test_security.py` (server boundaries, startup checks), `test_panel_template.py`
-(the panel's new-feed template matches /feeds; reads `webapp/main.py`'s source).
+(the panel's new-feed template matches `feeds_config.new_feed_template`; reads
+`webapp/main.py`'s source).
 Panel routes can be exercised with Starlette's TestClient and a session cookie
 signed with `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)`; use a throwaway
 database for anything that writes.

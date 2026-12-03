@@ -383,7 +383,7 @@ async def main():
     print("webhooks the bot creates")
     events = Events()
 
-    class Hook:
+    class CachedHook:
         _state = None
 
         def __init__(self, gone=False):
@@ -394,7 +394,7 @@ async def main():
                 raise discord.NotFound(types.SimpleNamespace(status=404, reason="Not Found"), "Unknown Webhook")
 
     async def create_webhook(name, reason):
-        return Hook()
+        return CachedHook()
 
     async def _noop(*a):
         return None
@@ -409,7 +409,7 @@ async def main():
           and "Created a webhook in #feed-test" in events.rows[0]["message"], "new webhook recorded")
     await FeedCog.get_or_create_webhook(stub, channel, "ANN")
     check(len(events.rows) == 1, "reusing the webhook records nothing")
-    stub._webhook_cache[2] = Hook(gone=True)
+    stub._webhook_cache[2] = CachedHook(gone=True)
     await FeedCog.get_or_create_webhook(stub, channel, "ANN")
     check("was deleted" in events.rows[-1]["message"], "a deleted webhook being replaced is recorded")
     check(all(r["source"] == "bot" and r["actor_id"] is None for r in events.rows),

@@ -47,16 +47,14 @@ class FeedRepository(BaseRepository):
 
         row = await self.fetchrow(
             """INSERT INTO feeds
-               (guild_id, name, feed_url, channel_id, webhook_url, username,
+               (guild_id, name, feed_url, channel_id,
                 avatar_url, color, max_items, crosspost, embed_template)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                RETURNING *""",
             guild_id,
             feed_data['name'],
             feed_data['feed_url'],
             feed_data['channel_id'],
-            feed_data.get('webhook_url'),
-            feed_data.get('username'),
             feed_data.get('avatar_url'),
             feed_data.get('color'),
             feed_data.get('max_items', 3),

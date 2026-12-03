@@ -19,8 +19,9 @@
 
 Feedsassa is a trimmed fork of [Tausendsassa](https://github.com/spa1teN/Tausendsassa)
 by spa1teN, focused on news feeds. It keeps feeds, feedback and the web panel,
-and drops the map, calendar and moderation features. The code, the containers
-and the bot's UI still use the original name, Tausendsassa.
+and drops the map, calendar and moderation features. The web panel shows the
+name Feedsassa and credits Tausendsassa at the bottom; the code, the containers
+and the bot's messages still use the original name.
 
 ## Features
 

@@ -48,7 +48,7 @@ def _fetch_error(url: str, reason: str) -> None:
     return None
 
 
-def _fmt_timestamp(dt: datetime, guild_id: int = None) -> str:
+def _fmt_timestamp(dt: datetime) -> str:
     """Format datetime as ISO timestamp for Discord embed"""
     return dt.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
@@ -323,7 +323,7 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
             if stored_hash and stored_hash != current_hash:
                 message_info = await db.feeds.get_message_info(guild_id, guid)
                 if message_info:
-                    embed = _create_embed(entry, feed_cfg, guild_id)
+                    embed = _create_embed(entry, feed_cfg)
                     embed["is_update"] = True
                     embed["message_info"] = message_info
                     embed["guid"] = guid
@@ -342,7 +342,7 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
             counts["old"] += 1
             continue
 
-        embed = _create_embed(entry, feed_cfg, guild_id)
+        embed = _create_embed(entry, feed_cfg)
         embed["guid"] = guid
         embed["entry_link"] = entry_link
         embed["is_update"] = False
@@ -361,12 +361,12 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
     return new_embeds
 
 
-def _create_embed(entry, feed_cfg: Dict[str, Any], guild_id: int = None) -> Dict[str, Any]:
+def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Create embed from entry and feed config"""
     published = _entry_published(entry) or datetime.now(timezone.utc)
     thumb = find_thumbnail(entry)
     tpl = feed_cfg.get("embed_template", {})
-    embed = _render_template(tpl, entry, thumb, published, guild_id)
+    embed = _render_template(tpl, entry, thumb, published)
     if not embed.get("title"):
         # Templates without a title (feeds created in older web panel versions
         # stored only {"cv2": ...}) would otherwise show the feed's name on
@@ -432,8 +432,7 @@ async def cleanup_old_entries(guild_id: int, db) -> int:
 def _render_template(template: Dict[str, Any],
                      entry,
                      thumb_url: str | None,
-                     published: datetime,
-                     guild_id: int = None) -> Dict[str, Any]:
+                     published: datetime) -> Dict[str, Any]:
     """Render embed template with entry data"""
     from collections import defaultdict
 
@@ -458,5 +457,5 @@ def _render_template(template: Dict[str, Any],
         return value
 
     embed = _fmt({k: v for k, v in (template or {}).items() if k not in _TEMPLATE_CONTROL_KEYS})
-    embed["timestamp"] = _fmt_timestamp(published, guild_id)
+    embed["timestamp"] = _fmt_timestamp(published)
     return embed

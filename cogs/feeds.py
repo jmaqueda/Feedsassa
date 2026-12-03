@@ -771,10 +771,9 @@ class FeedCog(commands.Cog):
                 guid = e.get("guid")
                 entry_link = e.get("entry_link")
                 # Video/GIF hosts (Imgur/Giphy/Tenor) post the raw URL for Discord's
-                # auto-embed. RedGifs entries get a normal card instead.
+                # auto-embed. RedGifs entries get a normal card.
                 video_url = feeds_cv2.find_raw_video_url(e, entry_link)
-                is_redgifs = video_url and "redgifs.com" in video_url
-                if video_url and not is_redgifs:
+                if video_url:
                     self.log.debug("%s: guid=%s posted as raw video URL %s", name, guid, video_url)
                     await self._post_raw_video_url(channel, feed_cfg, e, guild_id, guid, video_url, is_update, message_info)
                     posts_made += 1
@@ -960,7 +959,7 @@ class FeedCog(commands.Cog):
                                    guid: str, video_url: str, is_update: bool, message_info):
         """Post just the raw video/GIF URL — no embed, no CV2.
 
-        Discord auto-embeds RedGifs, Imgur GIFs, v.redd.it, Giphy, Tenor, etc.
+        Discord auto-embeds Imgur GIFs, Giphy, Tenor, YouTube, etc.
         as inline players when given a bare URL.
         """
         name = feed_cfg.get("name")

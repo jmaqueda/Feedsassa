@@ -17,7 +17,7 @@ import aiohttp
 import discord
 import feedparser
 
-from core.feeds_config import is_bluesky_feed_url, create_bluesky_embed_template, create_standard_embed_template
+from core.feeds_config import new_feed_template
 
 log = logging.getLogger("tausendsassa.feeds")
 BLURPLE = 0x5865F2
@@ -338,10 +338,7 @@ class _PreviewConfirmButton(discord.ui.Button):
 
         await interaction.response.defer()
 
-        tpl = (create_bluesky_embed_template(L.feed_name, 0x3498DB)
-               if is_bluesky_feed_url(L.feed_url)
-               else create_standard_embed_template(L.feed_name, 0x3498DB))
-        tpl["cv2"] = True
+        tpl = new_feed_template(L.feed_name, L.feed_url, 0x3498DB)
 
         new_feed = {
             "name": L.feed_name,

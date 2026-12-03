@@ -39,15 +39,16 @@ _META = re.compile(r"\s*\[link\]\s*\[comments\]\s*", re.IGNORECASE)
 _REDDIT_POST_ID_RE = re.compile(r"reddit\.com/r/\w+/comments/([a-z0-9]+)")
 _PREVIEW_REDD_RE = re.compile(r"https?://preview\.redd\.it/([^?]+)\?")
 _SVG_RE = re.compile(r"\.svg(\?|#|$)", re.IGNORECASE)
-_REDGIFS_RE = re.compile(r"https?://(?:www\.|v3\.)?redgifs\.com/(?:watch|ifr)/([a-z0-9]+)", re.IGNORECASE)
-_IMGUR_GIF_RE = re.compile(r"https?://(?:i\.)?imgur\.com/[a-zA-Z0-9]+\.(?:gif|gifv|mp4)", re.IGNORECASE)
+# gifv before gif, or a .gifv link is cut to .gif
+_IMGUR_GIF_RE = re.compile(r"https?://(?:i\.)?imgur\.com/[a-zA-Z0-9]+\.(?:gifv|gif|mp4)", re.IGNORECASE)
 # Discord's MediaGallery caps at 10 items; exceeding it raises ValueError and
 # fails the whole entry (seen on large Reddit galleries).
 MAX_MEDIA_ITEMS = 10
 _GFYCAT_RE = re.compile(r"https?://(?:www\.)?gfycat\.com/[a-z0-9]+", re.IGNORECASE)
 _GIPHY_RE = re.compile(r"https?://(?:www\.)?giphy\.com/(?:gifs|embed)/[a-zA-Z0-9\-]+", re.IGNORECASE)
 _TENOR_RE = re.compile(r"https?://(?:www\.)?tenor\.com/view/[^\s]+", re.IGNORECASE)
-_VIDEO_HOSTS = [_REDGIFS_RE, _IMGUR_GIF_RE, _GFYCAT_RE, _GIPHY_RE, _TENOR_RE]
+# Not RedGifs: its entries post as a normal card.
+_VIDEO_HOSTS = [_IMGUR_GIF_RE, _GFYCAT_RE, _GIPHY_RE, _TENOR_RE]
 
 # Image hosts that Discord's media proxy can't load (Cloudflare bot protection
 # answers it with a challenge, so the MediaGallery shows a broken tile). For
@@ -113,7 +114,7 @@ def find_raw_video_url(entry_data: dict, entry_link: str = "") -> str | None:
     CV2 MediaGallery can't play video; posting a raw URL lets Discord's
     native auto-embed handle the player.
 
-    Only returns URLs from known external hosts (RedGifs, Imgur GIFs, etc.).
+    Only returns URLs from known external hosts (Imgur GIFs, Giphy, Tenor, etc.).
     Does NOT return Reddit post URLs — Discord doesn't auto-embed those.
     v.redd.it posts are not detected (Reddit RSS doesn't expose the direct URL).
     """

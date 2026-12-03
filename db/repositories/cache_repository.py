@@ -1,5 +1,5 @@
 """
-Repository for cache operations (webhooks, feed cache, entry hashes).
+Repository for cache operations (webhooks, feed cache).
 """
 
 from typing import Optional, Dict, Any
