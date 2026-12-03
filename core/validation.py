@@ -140,24 +140,6 @@ class ConfigValidator:
         except Exception as e:
             return False, f"Error validating feed: {e}"
     
-    @staticmethod
-    def validate_geocoding_location(location: str) -> Tuple[bool, str]:
-        """Validate location string for geocoding"""
-        if not location or not location.strip():
-            return False, "Location cannot be empty."
-        
-        if len(location) < 2:
-            return False, "Location must be at least 2 characters long."
-        
-        if len(location) > 200:
-            return False, "Location must be less than 200 characters."
-        
-        # Check for potentially problematic characters
-        if re.search(r'[<>"\']', location):
-            return False, "Location contains invalid characters."
-        
-        return True, "Location format is valid."
-
 class SystemValidator:
     """Validates system requirements and dependencies"""
     
@@ -179,7 +161,6 @@ class SystemValidator:
             'discord': 'discord.py',
             'aiohttp': 'aiohttp',
             'feedparser': 'feedparser',
-            'geopandas': 'geopandas',
             'psutil': 'psutil',
             'requests': 'requests',
             'yaml': 'PyYAML',
@@ -198,30 +179,6 @@ class SystemValidator:
         
         return True, "All required packages are installed.", []
     
-    @staticmethod
-    def validate_geospatial_data(data_dir: Path) -> Tuple[bool, str]:
-        """Validate that required geospatial data files exist"""
-        required_files = [
-            "ne_10m_admin_0_countries.shp",
-            "ne_10m_admin_1_states_provinces.shp",
-            "ne_10m_land.shp",
-            "ne_10m_lakes.shp"
-        ]
-        
-        missing_files = []
-        for filename in required_files:
-            file_path = data_dir / filename
-            if not file_path.exists():
-                missing_files.append(filename)
-        
-        if missing_files:
-            return False, (
-                f"Missing geospatial data files: {', '.join(missing_files)}. "
-                f"Download from Natural Earth and extract to {data_dir}/"
-            )
-        
-        return True, "All required geospatial data files are present."
-
 def run_full_validation() -> Dict[str, Any]:
     """Run complete validation and return results"""
     results = {
@@ -257,14 +214,9 @@ def run_full_validation() -> Dict[str, Any]:
         add_result(valid, f"Authorized Users: {msg}")
     
     # Directory validation
-    for dir_name in ["logs", "cogs/map_data"]:
+    for dir_name in ["logs"]:
         valid, msg = ConfigValidator.validate_directory_permissions(dir_name)
         add_result(valid, f"Directory {dir_name}: {msg}")
-    
-    # Geospatial data validation
-    data_dir = Path("cogs/map_data")
-    valid, msg = SystemValidator.validate_geospatial_data(data_dir)
-    add_result(valid, f"Geospatial Data: {msg}")
     
     return results
 

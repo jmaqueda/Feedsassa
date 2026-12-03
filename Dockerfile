@@ -44,7 +44,7 @@ COPY resources/commands.md ./resources/
 #COPY pb.png .
 
 # Create necessary directories
-RUN mkdir -p /app/logs /app/data/map_cache /app/config
+RUN mkdir -p /app/logs /app/data /app/config
 
 # Create non-root user for security
 RUN useradd --create-home --shell /bin/bash botuser \

@@ -66,7 +66,6 @@ services:
       # Cookies
       - COOKIES_PATH=${COOKIES_PATH:-/app/data/cookies.txt}
     volumes:
-      - ./cogs/map_data:/app/cogs/map_data  # Natural Earth shapefiles + map cache
       - ./logs:/app/logs                     # Log files
       - ./data:/app/data                     # Status snapshot for dashboard (see DATA_INTERFACE.md)
     expose:

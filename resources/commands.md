@@ -1,6 +1,3 @@
-### **🗺️ Map**
-> - `/map`: create and manage the server map — channel, region, regenerate, delete **(Admin only)**
-> - `/map_pin`: add or manage your own location pin
 ### **📰 RSS / Reddit / Bluesky Feeds**
 > - `/feeds`: one dashboard for all feeds — add, edit, enable/disable, remove **(Admin only)**
 ### **📅 iCal Calendar Integration**

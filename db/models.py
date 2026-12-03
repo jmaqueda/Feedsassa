@@ -219,65 +219,6 @@ class CalendarReminder:
 
 
 @dataclass
-class MapSettings:
-    """Map visual settings per guild."""
-    guild_id: int
-    region: str = 'world'
-    channel_id: Optional[int] = None
-    message_id: Optional[int] = None
-    settings: Dict[str, Any] = field(default_factory=dict)
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
-
-    @classmethod
-    def from_record(cls, record) -> 'MapSettings':
-        settings = record.get('settings')
-        if isinstance(settings, str):
-            settings = json.loads(settings)
-        return cls(
-            guild_id=record['guild_id'],
-            region=record.get('region', 'world'),
-            channel_id=record.get('channel_id'),
-            message_id=record.get('message_id'),
-            settings=settings or {},
-            created_at=record.get('created_at'),
-            updated_at=record.get('updated_at'),
-        )
-
-
-@dataclass
-class MapPin:
-    """User location pin on guild map."""
-    id: Optional[int] = None
-    guild_id: int = 0
-    user_id: int = 0
-    username: Optional[str] = None
-    display_name: Optional[str] = None
-    location: Optional[str] = None
-    latitude: float = 0.0
-    longitude: float = 0.0
-    color: str = '#FF0000'
-    pinned_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
-
-    @classmethod
-    def from_record(cls, record) -> 'MapPin':
-        return cls(
-            id=record.get('id'),
-            guild_id=record['guild_id'],
-            user_id=record['user_id'],
-            username=record.get('username'),
-            display_name=record.get('display_name'),
-            location=record.get('location'),
-            latitude=record['latitude'],
-            longitude=record['longitude'],
-            color=record.get('color', '#FF0000'),
-            pinned_at=record.get('pinned_at'),
-            updated_at=record.get('updated_at'),
-        )
-
-
-@dataclass
 class WebhookCache:
     """Cached Discord webhook information."""
     channel_id: int
