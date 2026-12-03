@@ -29,19 +29,6 @@ CREATE TABLE IF NOT EXISTS guild_timezones (
 );
 
 -- ============================================
--- MODERATION
--- ============================================
-
--- Moderation configuration per guild
-CREATE TABLE IF NOT EXISTS moderation_config (
-    guild_id            BIGINT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
-    member_log_webhook  TEXT,
-    join_role_id        BIGINT,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- ============================================
 -- RSS FEEDS
 -- ============================================
 
@@ -116,107 +103,6 @@ CREATE TABLE IF NOT EXISTS webhook_cache (
 );
 
 -- ============================================
--- CALENDARS
--- ============================================
-
--- Calendar configurations
-CREATE TABLE IF NOT EXISTS calendars (
-    id                  SERIAL PRIMARY KEY,
-    guild_id            BIGINT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-    calendar_id         VARCHAR(255) NOT NULL,  -- User-defined identifier
-    text_channel_id     BIGINT NOT NULL,
-    voice_channel_id    BIGINT NOT NULL,
-    ical_url            TEXT NOT NULL,
-    blacklist           TEXT[] DEFAULT '{}',
-    whitelist           TEXT[] DEFAULT '{}',
-    reminder_role_id    BIGINT,
-    last_message_id     BIGINT,
-    current_week_start  TIMESTAMP WITH TIME ZONE,
-    last_sync           TIMESTAMP WITH TIME ZONE,
-    consecutive_sync_failures INTEGER DEFAULT 0,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    UNIQUE(guild_id, calendar_id)
-);
-
--- Calendar Discord events tracking
-CREATE TABLE IF NOT EXISTS calendar_events (
-    id                  SERIAL PRIMARY KEY,
-    calendar_pk         INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
-    event_title         VARCHAR(255) NOT NULL,
-    discord_event_id    BIGINT NOT NULL,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- Calendar reminders tracking
-CREATE TABLE IF NOT EXISTS calendar_reminders (
-    id                  SERIAL PRIMARY KEY,
-    calendar_pk         INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
-    reminder_key        VARCHAR(512) NOT NULL,
-    sent_at             TIMESTAMP WITH TIME ZONE NOT NULL,
-    UNIQUE(calendar_pk, reminder_key)
-);
-
--- ============================================
--- MAPS
--- ============================================
-
--- Map settings per guild
-CREATE TABLE IF NOT EXISTS map_settings (
-    guild_id            BIGINT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
-    region              VARCHAR(64) DEFAULT 'world',
-    channel_id          BIGINT,
-    message_id          BIGINT,
-    settings            JSONB DEFAULT '{}',  -- colors, borders, pins visual settings
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- Map pins per guild
-CREATE TABLE IF NOT EXISTS map_pins (
-    id                  SERIAL PRIMARY KEY,
-    guild_id            BIGINT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-    user_id             BIGINT NOT NULL,
-    username            VARCHAR(255),
-    display_name        VARCHAR(255),
-    avatar_hash         VARCHAR(64),            -- Discord avatar hash for CDN URL
-    location            VARCHAR(255),
-    country_code        VARCHAR(2),
-    latitude            DOUBLE PRECISION NOT NULL,
-    longitude           DOUBLE PRECISION NOT NULL,
-    color               VARCHAR(7) DEFAULT '#FF0000',
-    pinned_at           TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    UNIQUE(guild_id, user_id)
-);
-
--- Global: Map global configuration
-CREATE TABLE IF NOT EXISTS map_global_config (
-    key                 VARCHAR(64) PRIMARY KEY,
-    value               JSONB NOT NULL,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- ============================================
--- MODERATION LOG
--- ============================================
-
--- Moderation action history (joins/leaves/kicks/bans/timeouts), for stats & health monitoring
-CREATE TABLE IF NOT EXISTS moderation_log (
-    id                  SERIAL PRIMARY KEY,
-    guild_id            BIGINT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-    action              VARCHAR(32) NOT NULL,   -- join, leave, kick, ban, unban, timeout
-    target_id           BIGINT,
-    moderator_id        BIGINT,
-    reason              TEXT,
-    created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_moderation_log_guild ON moderation_log(guild_id);
-CREATE INDEX IF NOT EXISTS idx_moderation_log_created ON moderation_log(created_at);
-
--- ============================================
 -- INDEXES FOR PERFORMANCE
 -- ============================================
 
@@ -229,15 +115,6 @@ CREATE INDEX IF NOT EXISTS idx_posted_entries_guild ON posted_entries(guild_id);
 CREATE INDEX IF NOT EXISTS idx_posted_entries_guild_guid ON posted_entries(guild_id, guid);
 CREATE INDEX IF NOT EXISTS idx_posted_entries_posted_at ON posted_entries(posted_at);
 CREATE INDEX IF NOT EXISTS idx_posted_entries_feed ON posted_entries(feed_id);
-
--- Calendar indexes
-CREATE INDEX IF NOT EXISTS idx_calendars_guild ON calendars(guild_id);
-CREATE INDEX IF NOT EXISTS idx_calendar_events_calendar ON calendar_events(calendar_pk);
-CREATE INDEX IF NOT EXISTS idx_calendar_reminders_calendar ON calendar_reminders(calendar_pk);
-
--- Map indexes
-CREATE INDEX IF NOT EXISTS idx_map_pins_guild ON map_pins(guild_id);
-CREATE INDEX IF NOT EXISTS idx_map_pins_user ON map_pins(user_id);
 
 -- ============================================
 -- TRIGGER FOR updated_at
@@ -256,9 +133,7 @@ DO $$
 DECLARE
     t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['guilds', 'guild_timezones', 'moderation_config',
-                              'feeds', 'calendars', 'map_settings', 'map_pins',
-                              'map_global_config']
+    FOREACH t IN ARRAY ARRAY['guilds', 'guild_timezones', 'feeds']
     LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS update_%s_updated_at ON %s', t, t);
         EXECUTE format('CREATE TRIGGER update_%s_updated_at
@@ -273,27 +148,19 @@ END $$;
 
 COMMENT ON TABLE guilds IS 'Discord server (guild) base information';
 COMMENT ON TABLE guild_timezones IS 'Per-guild timezone settings';
-COMMENT ON TABLE moderation_config IS 'Moderation settings per guild (webhook, join role)';
 COMMENT ON TABLE feeds IS 'RSS/Atom feed configurations';
 COMMENT ON TABLE posted_entries IS 'Tracks posted feed entries to prevent duplicates';
 COMMENT ON TABLE feed_cache IS 'HTTP caching for feed requests (ETag, Last-Modified)';
 COMMENT ON TABLE entry_hashes IS 'Content hashes for feed entry change detection';
 COMMENT ON TABLE webhook_cache IS 'Cached Discord webhook information per channel';
-COMMENT ON TABLE calendars IS 'iCal calendar configurations';
-COMMENT ON TABLE calendar_events IS 'Tracks Discord events created from calendar entries';
-COMMENT ON TABLE calendar_reminders IS 'Tracks sent calendar reminders';
-COMMENT ON TABLE map_settings IS 'Map visual settings and configuration per guild';
-COMMENT ON TABLE map_pins IS 'User location pins on guild maps';
-COMMENT ON TABLE map_global_config IS 'Global map configuration (key-value store)';
-COMMENT ON TABLE moderation_log IS 'History of moderation actions per guild, for stats and health monitoring';
 
--- Feedback / contact form submissions (from /feedback command and map Feedback button)
+-- Feedback / contact form submissions (from /feedback and the feed card Feedback button)
 CREATE TABLE IF NOT EXISTS feedback (
     id                  BIGSERIAL PRIMARY KEY,
     guild_id            BIGINT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
     user_id             BIGINT NOT NULL,                     -- 0 when is_anonymous = true
     is_anonymous        BOOLEAN NOT NULL DEFAULT FALSE,
-    subject             VARCHAR(32) NOT NULL DEFAULT 'other', -- feeds, map, moderation, calendar, proposals, other
+    subject             VARCHAR(32) NOT NULL DEFAULT 'other', -- feeds, proposals, other (older rows may hold removed subjects)
     message             TEXT NOT NULL,
     admin_note          TEXT,
     status              VARCHAR(16) NOT NULL DEFAULT 'new',   -- new, important, in_progress, archived
