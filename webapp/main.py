@@ -17,6 +17,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -157,7 +158,31 @@ def format_color_hex(val) -> Optional[str]:
         return None
 
 
+def feed_categories(feed: dict) -> list[str]:
+    """A feed's category filter as stored by the bot: embed_template["categories"],
+    a list (or a comma-separated string), original casing. [] = posts everything.
+    Mirrors core.feeds_dashboard._feed_categories, which the webapp can't import."""
+    tpl = feed.get("embed_template")
+    if isinstance(tpl, str):
+        try:
+            tpl = json.loads(tpl)
+        except ValueError:
+            tpl = None
+    raw = tpl.get("categories") if isinstance(tpl, dict) else None
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    return [str(c).strip() for c in raw if str(c).strip()]
+
+
+def _parse_categories(value: Optional[str]) -> list[str]:
+    """'Anime, Manga' -> ['Anime', 'Manga']; blank -> []."""
+    return [c.strip() for c in (value or "").split(",") if c.strip()]
+
+
 # Register helpers as template globals
+templates.env.globals["feed_categories"] = feed_categories
 templates.env.globals["guild_icon_url"] = guild_icon_url
 templates.env.globals["user_avatar_url"] = user_avatar_url
 templates.env.globals["format_color_hex"] = format_color_hex
@@ -333,7 +358,7 @@ async def dashboard(request: Request, guild_id: int):
 
         feeds = await conn.fetch(
             "SELECT id, name, feed_url, channel_id, webhook_url, username, "
-            "avatar_url, color, enabled, failure_count "
+            "avatar_url, color, enabled, failure_count, embed_template "
             "FROM feeds WHERE guild_id = $1 ORDER BY name",
             guild_id,
         )
@@ -414,17 +439,24 @@ async def feed_create(
     username: Optional[str] = Form(None),
     avatar_url: Optional[str] = Form(None),
     color: Optional[str] = Form(None),
+    categories: Optional[str] = Form(None),
 ):
     await _require_guild_access(request, guild_id)
+    # Same template /feeds gives a new feed: post as a Components V2 card.
+    # Without it the bot falls back to a legacy embed from an empty template.
+    template: dict = {"cv2": True}
+    cats = _parse_categories(categories)
+    if cats:
+        template["categories"] = cats
     async with pool.acquire() as conn:
         await conn.execute(
             """INSERT INTO feeds
                (guild_id, name, feed_url, channel_id, webhook_url, username, avatar_url,
-                color, enabled, failure_count)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,0)""",
+                color, embed_template, enabled, failure_count)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,true,0)""",
             guild_id, name, feed_url, int(channel_id),
             webhook_url or None, username or None, avatar_url or None,
-            _parse_hex_color(color),
+            _parse_hex_color(color), json.dumps(template),
         )
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
@@ -443,15 +475,29 @@ async def feed_update(
     color: Optional[str] = Form(None),
 ):
     await _require_guild_access(request, guild_id)
+    # Only the "categories" key of embed_template changes, inside the same
+    # statement, so the rest of the template (cv2 flag, legacy embed fields)
+    # stays as the bot left it. Read from the raw form: FastAPI turns a blank
+    # optional field into None, but blank means "clear the filter" here, while
+    # a form without the field (NULL param) leaves it alone.
+    form = await request.form()
+    cats_json = (json.dumps(_parse_categories(form["categories"]))
+                 if "categories" in form else None)
     async with pool.acquire() as conn:
         await conn.execute(
             """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3, webhook_url=$4,
-               username=$5, avatar_url=$6, color=$7
+               username=$5, avatar_url=$6, color=$7,
+               embed_template = CASE
+                   WHEN $10::jsonb IS NULL THEN embed_template
+                   WHEN $10::jsonb = '[]'::jsonb THEN embed_template - 'categories'
+                   ELSE COALESCE(embed_template, '{}'::jsonb)
+                        || jsonb_build_object('categories', $10::jsonb)
+               END
                WHERE id=$8 AND guild_id=$9""",
             name, feed_url, int(channel_id),
             webhook_url or None, username or None, avatar_url or None,
             _parse_hex_color(color),
-            feed_id, guild_id,
+            feed_id, guild_id, cats_json,
         )
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
