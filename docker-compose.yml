@@ -54,7 +54,7 @@ services:
       - RSS_MAX_RETRIES=${RSS_MAX_RETRIES:-3}
       - RSS_BASE_RETRY_DELAY=${RSS_BASE_RETRY_DELAY:-2.0}
       - AUTHORIZED_USERS=${AUTHORIZED_USERS}
-      # Map Configuration
+      # Web Panel link shown by /help (optional)
       - WEBAPP_URL=${WEBAPP_URL}
       # Cache Configuration
       - MAX_CACHE_SIZE_MB=${MAX_CACHE_SIZE_MB:-100}
@@ -94,7 +94,6 @@ services:
       - WEBAPP_SECRET_KEY=${WEBAPP_SECRET_KEY:?Secret key required}
       - WEBAPP_BASE_URL=${WEBAPP_BASE_URL:-http://localhost:8081}
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
-      - MAP_ACCESS_TOKEN=${MAP_ACCESS_TOKEN:-}
     ports:
       - "8081:8081"
     networks:

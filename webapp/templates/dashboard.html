@@ -225,112 +225,6 @@
     </details>
   </div>
 
-  {# ── Map ── #}
-  <div class="card p-5">
-    <div class="flex items-center justify-between mb-4">
-      <h2 class="font-semibold text-white flex items-center gap-2">
-        <span class="text-lg">🗺️</span> Map
-        {% if pin_count %}
-        <span class="text-xs px-2 py-0.5 rounded-full bg-surface-2 text-muted">{{ pin_count }} pins</span>
-        {% endif %}
-      </h2>
-    </div>
-
-    {% if map_settings %}
-    {# Map preview #}
-    <div class="mb-3 rounded-lg overflow-hidden border border-border" style="height:400px;">
-      <iframe src="/map/{{ guild_id }}"
-              class="w-full h-full"
-              style="border:0;"
-              loading="lazy"></iframe>
-    </div>
-
-    {# Region form #}
-    {# Pin stats #}
-    {% if top_countries %}
-    <div class="mb-3">
-      <p class="text-xs text-muted mb-2">Pins by country</p>
-      {% set max_cnt = top_countries[0].cnt if top_countries else 1 %}
-      <div class="space-y-1.5">
-      {% for c in top_countries[:8] %}
-        {% set pct = (c.cnt / max_cnt * 100) | int %}
-        {% set opac = 0.35 + 0.65 * (c.cnt / max_cnt) %}
-        <div class="flex items-center gap-2">
-          <span class="text-xs uppercase text-muted w-7">{{ c.country_code or '??' }}</span>
-          <div class="flex-1 h-2 rounded-r-full bg-surface-2 overflow-hidden">
-            <div class="h-full rounded-r-full" style="width:{{ pct }}%;background:var(--color-discord,#5865F2);opacity:{{ '%.2f'|format(opac) }}"></div>
-          </div>
-          <span class="text-xs text-text-2 font-mono tabular-nums w-8 text-right">{{ c.cnt }}</span>
-        </div>
-      {% endfor %}
-      </div>
-    </div>
-    {% endif %}
-
-    {# Map channel #}
-    <form action="/guild/{{ guild_id }}/map/channel" method="post" class="flex items-center gap-2 mb-2">
-      <label class="text-xs text-muted flex-shrink-0">Channel</label>
-      {% if bot_channels %}
-      <select name="channel_id"
-              class="flex-1 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord">
-        <option value="">-- None --</option>
-        {% for ch in bot_channels %}
-        <option value="{{ ch.id }}" {% if map_settings and map_settings.channel_id|string == ch.id %}selected{% endif %}>
-          #{{ ch.name }}{% if ch.category %} ({{ ch.category }}){% endif %}
-        </option>
-        {% endfor %}
-        {% if map_settings and map_settings.channel_id and map_settings.channel_id|string not in channel_id_set %}
-        <option value="{{ map_settings.channel_id }}" disabled>ID: {{ map_settings.channel_id }} (deleted)</option>
-        {% endif %}
-      </select>
-      {% else %}
-      <input name="channel_id" value="{{ map_settings.channel_id if map_settings else '' }}" placeholder="Channel ID"
-             class="flex-1 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord" />
-      {% endif %}
-      <button type="submit"
-              class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors flex-shrink-0">
-        Save
-      </button>
-    </form>
-
-    {# Region form #}
-    <form action="/guild/{{ guild_id }}/map/settings" method="post" class="flex items-center gap-2">
-      <label class="text-xs text-muted flex-shrink-0">Region</label>
-      <select name="region"
-              class="flex-1 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord">
-        {% set regions = [
-          ("world","🌍 World"),("europe","🇪🇺 Europe"),("germany","🇩🇪 Germany"),
-          ("france","🇫🇷 France"),("spain","🇪🇸 Spain"),("italy","🇮🇹 Italy"),
-          ("poland","🇵🇱 Poland"),("netherlands","🇳🇱 Netherlands"),("belgium","🇧🇪 Belgium"),
-          ("switzerland","🇨🇭 Switzerland"),("sweden","🇸🇪 Sweden"),("russia","🇷🇺 Russia"),
-          ("ukraine","🇺🇦 Ukraine"),("unitedkingdom","🇬🇧 UK"),
-          ("asia","🌏 Asia"),("japan","🇯🇵 Japan"),("southkorea","🇰🇷 South Korea"),
-          ("northamerica","🌎 North America"),("usmainland","🇺🇸 US Mainland"),
-          ("canada","🇨🇦 Canada"),("mexico","🇲🇽 Mexico"),
-          ("southamerica","🌎 South America"),("brazil","🇧🇷 Brazil"),
-          ("africa","🌍 Africa"),("australia","🇦🇺 Australia")
-        ] %}
-        {% for val, label in regions %}
-        <option value="{{ val }}" {% if map_settings.region == val %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit"
-              class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors flex-shrink-0">
-        Save
-      </button>
-    </form>
-    <form action="/guild/{{ guild_id }}/map/delete" method="post" class="mt-2"
-          onsubmit="return confirm('Delete the map for this server?')">
-      <button type="submit"
-              class="text-xs px-3 py-1.5 rounded-lg badge-off hover:opacity-80 transition-colors">
-        Delete map
-      </button>
-    </form>
-    {% else %}
-    <p class="text-sm text-muted text-center py-4">Map not configured.</p>
-    {% endif %}
-  </div>
-
   {# ── Calendar ── #}
   <div class="card p-5">
     <div class="flex items-center justify-between mb-4">
@@ -657,7 +551,7 @@
       <div class="rounded-lg bg-surface-2 p-3 {% if not fb.read %}border-l-2 border-discord{% endif %}">
         <div class="flex items-center justify-between mb-1">
           <div class="flex items-center gap-2">
-            {% set subject_badges = {'feeds': 'badge-on', 'map': 'badge-warn', 'moderation': 'badge-off', 'calendar': 'bg-discord/15 text-discord border border-discord/25', 'proposals': 'bg-surface-2 text-muted', 'other': 'bg-surface-2 text-muted'} %}
+            {% set subject_badges = {'feeds': 'badge-on', 'moderation': 'badge-off', 'calendar': 'bg-discord/15 text-discord border border-discord/25', 'proposals': 'bg-surface-2 text-muted', 'other': 'bg-surface-2 text-muted'} %}
             <span class="text-xs px-1.5 py-0.5 rounded {{ subject_badges.get(fb.subject or 'other', 'bg-surface-2 text-muted') }}">
               {{ (fb.subject or 'other') | capitalize }}
             </span>

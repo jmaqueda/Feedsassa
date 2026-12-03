@@ -46,7 +46,6 @@ DB_PORT     = int(os.getenv("DB_PORT", "5432"))
 DB_NAME     = os.getenv("DB_NAME", "tausendsassa")
 DB_USER     = os.getenv("DB_USER", "tausendsassa")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
-MAP_ACCESS_TOKEN    = os.getenv("MAP_ACCESS_TOKEN", "")  # shared secret for dashboard iframe embeds
 
 DISCORD_API = "https://discord.com/api/v10"
 REDIRECT_URI = f"{WEBAPP_BASE_URL}/auth/callback"
@@ -81,16 +80,6 @@ app.add_middleware(
     https_only=WEBAPP_BASE_URL.startswith("https"),
 )
 
-# CORS for public API endpoints (used by Discord Activity iframe on *.discordsays.com)
-from fastapi.middleware.cors import CORSMiddleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=r"https://.*\.discordsays\.com",
-    allow_origins=["https://discord.com"],
-    allow_methods=["GET"],
-    allow_headers=["*"],
-)
-
 # ── Analytics middleware ──────────────────────────────────────────────────────
 import time as _time
 @app.middleware("http")
@@ -110,22 +99,12 @@ async def analytics_middleware(request: Request, call_next):
                         ON CONFLICT (event_type, guild_id, source, day, hour)
                         DO UPDATE SET count = analytics.count + 1
                     """)
-                    # Specific event type for 3D map views
-                    if "/map/" in request.url.path:
-                        await conn.execute("""
-                            INSERT INTO analytics (event_type, source, count, day, hour)
-                            VALUES ('map_view', 'web', 1, CURRENT_DATE, EXTRACT(HOUR FROM NOW()))
-                            ON CONFLICT (event_type, guild_id, source, day, hour)
-                            DO UPDATE SET count = analytics.count + 1
-                        """)
         except Exception:
             pass  # never fail a request because of analytics
     return response
 
 try:
     app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
-    # Discord Activity proxy prepends /activity to all relative paths
-    app.mount("/activity/static", StaticFiles(directory=str(BASE / "static")), name="activity_static")
 except RuntimeError:
     pass  # static dir not populated yet
 
@@ -364,14 +343,6 @@ async def dashboard(request: Request, guild_id: int):
             "FROM calendars WHERE guild_id = $1",
             guild_id,
         )
-        map_settings = await conn.fetchrow(
-            "SELECT region, channel_id, settings FROM map_settings WHERE guild_id = $1",
-            guild_id,
-        )
-        pin_count = await conn.fetchval(
-            "SELECT COUNT(*) FROM map_pins WHERE guild_id = $1",
-            guild_id,
-        )
         mod_config = await conn.fetchrow(
             "SELECT member_log_webhook, join_role_id FROM moderation_config WHERE guild_id = $1",
             guild_id,
@@ -415,13 +386,6 @@ async def dashboard(request: Request, guild_id: int):
         feedback_unread = await conn.fetchval(
             "SELECT COUNT(*) FROM feedback WHERE guild_id = $1 AND NOT read", guild_id,
         )
-        # Top countries by pin count for this guild
-        top_countries = await conn.fetch(
-            "SELECT country_code, COUNT(*) as cnt FROM map_pins "
-            "WHERE guild_id = $1 AND country_code IS NOT NULL "
-            "GROUP BY country_code ORDER BY cnt DESC LIMIT 10",
-            guild_id,
-        )
 
     timezone = tz_row["timezone"] if tz_row else "Europe/Berlin"
     monitor_channel_id = str(monitor_row["channel_id"]) if monitor_row else None
@@ -444,8 +408,6 @@ async def dashboard(request: Request, guild_id: int):
         "guild_id": guild_id,
         "feeds": [dict(f) for f in feeds],
         "calendars": [dict(c) for c in calendars],
-        "map_settings": dict(map_settings) if map_settings else None,
-        "pin_count": pin_count or 0,
         "mod_config": dict(mod_config) if mod_config else None,
         "bot_channels": bot_channels,
         "bot_voice_channels": bot_voice_channels,
@@ -462,274 +424,27 @@ async def dashboard(request: Request, guild_id: int):
         "mod_stats": dict(mod_stats) if mod_stats else {},
         "feedback_rows": [dict(r) for r in feedback_rows],
         "feedback_unread": feedback_unread or 0,
-        "top_countries": [dict(r) for r in top_countries],
         "flash": flash,
     })
 
 
-# ── Public Map Routes (no auth required) ─────────────────────────────────────
-
-@app.get("/api/map/{guild_id}/pins-by-country")
-async def map_pins_by_country(guild_id: int):
-    """Aggregated pin counts per country for choropleth maps."""
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT country_code, COUNT(*) as cnt FROM map_pins "
-            "WHERE guild_id = $1 AND country_code IS NOT NULL "
-            "GROUP BY country_code ORDER BY cnt DESC",
-            guild_id,
-        )
-    return JSONResponse([
-        {"country_code": r["country_code"], "count": r["cnt"]} for r in rows
-    ])
-
-@app.get("/api/map/all/pins")
-async def map_all_pins_api(request: Request):
-    """GeoJSON endpoint for all pins across ALL guilds. Requires login."""
-    _require_access_token(request)
-    async with pool.acquire() as conn:
-        pins = await conn.fetch(
-            "SELECT p.user_id, p.username, p.display_name, p.latitude, p.longitude, "
-            "p.color, p.avatar_hash, p.guild_id, g.name as guild_name "
-            "FROM map_pins p JOIN guilds g ON p.guild_id = g.id"
-        )
-
-    import json as _json
-
-    features = []
-    for pin in pins:
-        features.append({
-            "type": "Feature",
-            "geometry": {
-                "type": "Point",
-                "coordinates": [float(pin["longitude"]), float(pin["latitude"])],
-            },
-            "properties": {
-                "name": pin["display_name"] or pin["username"],
-                "username": pin["username"],
-                "color": pin["color"] or "#FF4444",
-                "avatar_hash": pin["avatar_hash"],
-                "user_id": str(pin["user_id"]),
-                "guild_id": str(pin["guild_id"]),
-                "guild_name": pin["guild_name"],
-            },
-        })
-
-    return {
-        "type": "FeatureCollection",
-        "features": features,
-    }
-
-
-@app.get("/map/all", response_class=HTMLResponse)
-async def map_all_page(request: Request):
-    """Interactive globe showing all pins from all guilds. Requires login."""
-    _require_access_token(request)
-    async with pool.acquire() as conn:
-        total_pins = await conn.fetchval("SELECT COUNT(*) FROM map_pins")
-
-    # Pass the access token into the template so the JS can include it in
-    # its fetch to /api/map/all/pins (which also requires the token).
-    access_token = request.query_params.get("token") or request.headers.get("X-Map-Access-Token", "")
-
-    return templates.TemplateResponse(request, "map.html", {
-        "guild_id": "all",
-        "guild_name": "Alle Server",
-        "guild_icon": None,
-        "region": "world",
-        "pin_count": total_pins or 0,
-        "discord_client_id": os.getenv("DISCORD_CLIENT_ID", ""),
-        "access_token": access_token,
-    })
-
-
-@app.get("/api/map/{guild_id}/pins")
-async def map_pins_api(request: Request, guild_id: int):
-    """GeoJSON endpoint for all pins of a guild. Public — no auth needed."""
-    # No auth — guild-specific maps are public
-    async with pool.acquire() as conn:
-        pins = await conn.fetch(
-            "SELECT user_id, username, display_name, latitude, longitude, color, avatar_hash "
-            "FROM map_pins WHERE guild_id = $1",
-            guild_id,
-        )
-        settings_row = await conn.fetchrow(
-            "SELECT region, settings FROM map_settings WHERE guild_id = $1",
-            guild_id,
-        )
-        guild = await conn.fetchrow("SELECT name, icon_hash FROM guilds WHERE id = $1", guild_id)
-
-    import json as _json
-
-    features = []
-    for pin in pins:
-        features.append({
-            "type": "Feature",
-            "geometry": {
-                "type": "Point",
-                "coordinates": [float(pin["longitude"]), float(pin["latitude"])],
-            },
-            "properties": {
-                "name": pin["display_name"] or pin["username"],
-                "username": pin["username"],
-                "color": pin["color"] or "#FF4444",
-                "avatar_hash": pin["avatar_hash"],
-                "user_id": str(pin["user_id"]),
-            },
-        })
-
-    settings = {}
-    if settings_row and settings_row["settings"]:
-        try:
-            settings = _json.loads(settings_row["settings"])
-        except Exception:
-            pass
-
-    return JSONResponse({
-        "type": "FeatureCollection",
-        "features": features,
-        "guild_name": guild["name"] if guild else str(guild_id),
-        "guild_icon": guild_icon_url(str(guild_id), guild["icon_hash"]) if guild else None,
-        "region": settings_row["region"] if settings_row else "world",
-        "settings": settings,
-        "pin_count": len(features),
-    })
-
-
-@app.get("/activity", response_class=HTMLResponse)
-async def activity_page(request: Request):
-    """Discord Activity entry point — public, no login. SDK provides guild_id at runtime."""
-    return templates.TemplateResponse(request, "activity.html", {
-        "discord_client_id": os.getenv("DISCORD_CLIENT_ID", ""),
-    })
-
-
-@app.get("/activity/api/map/{guild_id}/pins")
-async def activity_map_pins_api(request: Request, guild_id: int):
-    """Proxy for map pins API — Discord prepends /activity to all relative paths."""
-    if not _is_discord_activity(request):
-        await _require_guild_access(request, guild_id)
-    return await map_pins_api(request, guild_id)
-
-
-@app.get("/map/region-density", response_class=HTMLResponse)
-async def map_region_density(request: Request):
-    """Map showing how many guilds use each region type. Requires login."""
-    _require_access_token(request)
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT region, COUNT(*) as guild_count "
-            "FROM map_settings GROUP BY region ORDER BY guild_count DESC"
-        )
-    region_counts = [
-        {"region": r["region"], "label": REGION_LABELS.get(r["region"], r["region"]),
-         "guild_count": r["guild_count"]}
-        for r in rows
-    ]
-    total = sum(r["guild_count"] for r in region_counts)
-
-    return templates.TemplateResponse(request, "region-density.html", {
-        "region_counts": region_counts,
-        "total_guilds": total,
-        "discord_client_id": os.getenv("DISCORD_CLIENT_ID", ""),
-    })
-
-
-@app.get("/map/{guild_id}", response_class=HTMLResponse)
-async def map_page(request: Request, guild_id: int):
-    """Interactive map for a guild. Public — no auth needed."""
-    # No auth — guild-specific maps are public
-    async with pool.acquire() as conn:
-        guild = await conn.fetchrow("SELECT name, icon_hash FROM guilds WHERE id = $1", guild_id)
-        settings_row = await conn.fetchrow(
-            "SELECT region, settings FROM map_settings WHERE guild_id = $1",
-            guild_id,
-        )
-        pin_count = await conn.fetchval(
-            "SELECT COUNT(*) FROM map_pins WHERE guild_id = $1",
-            guild_id,
-        )
-
-    if not guild:
-        raise HTTPException(status_code=404, detail="Guild not found")
-
-    return templates.TemplateResponse(request, "map.html", {
-        "guild_id": guild_id,
-        "guild_name": guild["name"],
-        "guild_icon": guild_icon_url(str(guild_id), guild["icon_hash"]),
-        "region": settings_row["region"] if settings_row else "world",
-        "pin_count": pin_count or 0,
-        "discord_client_id": os.getenv("DISCORD_CLIENT_ID", ""),
-    })
-
-
-# ── Region density map ─────────────────────────────────────────────────────
-
-REGION_LABELS = {
-    "world": "🌍 World", "europe": "🇪🇺 Europe", "germany": "🇩🇪 Germany",
-    "france": "🇫🇷 France", "spain": "🇪🇸 Spain", "italy": "🇮🇹 Italy",
-    "poland": "🇵🇱 Poland", "netherlands": "🇳🇱 Netherlands", "belgium": "🇧🇪 Belgium",
-    "switzerland": "🇨🇭 Switzerland", "sweden": "🇸🇪 Sweden", "russia": "🇷🇺 Russia",
-    "ukraine": "🇺🇦 Ukraine", "unitedkingdom": "🇬🇧 UK",
-    "asia": "🌏 Asia", "japan": "🇯🇵 Japan", "southkorea": "🇰🇷 South Korea",
-    "northamerica": "🌎 North America", "usmainland": "🇺🇸 US Mainland",
-    "canada": "🇨🇦 Canada", "mexico": "🇲🇽 Mexico",
-    "southamerica": "🌎 South America", "brazil": "🇧🇷 Brazil",
-    "africa": "🌍 Africa", "australia": "🇦🇺 Australia",
-    "austria": "🇦🇹 Austria", "czech": "🇨🇿 Czechia", "hungary": "🇭🇺 Hungary",
-    "portugal": "🇵🇹 Portugal", "greece": "🇬🇷 Greece", "norway": "🇳🇴 Norway",
-    "denmark": "🇩🇰 Denmark", "finland": "🇫🇮 Finland", "romania": "🇷🇴 Romania",
-    "bulgaria": "🇧🇬 Bulgaria", "croatia": "🇭🇷 Croatia", "slovenia": "🇸🇮 Slovenia",
-    "slovakia": "🇸🇰 Slovakia", "ireland": "🇮🇪 Ireland",
-    "lithuania": "🇱🇹 Lithuania", "latvia": "🇱🇻 Latvia", "estonia": "🇪🇪 Estonia",
-    "luxembourg": "🇱🇺 Luxembourg", "malta": "🇲🇹 Malta", "cyprus": "🇨🇾 Cyprus",
-    "turkey": "🇹🇷 Turkey",
-}
-
-
 # ── Auth helper for write routes ─────────────────────────────────────────────
 
-def _has_access_token(request: Request) -> bool:
-    """Check for shared secret token (query param or header) for dashboard iframe embeds."""
-    if not MAP_ACCESS_TOKEN:
-        return False
-    token = request.query_params.get("token") or request.headers.get("X-Map-Access-Token", "")
-    return token == MAP_ACCESS_TOKEN
-
-
 def _require_login(request: Request):
-    """Return user dict or raise 401. Bypassed by valid MAP_ACCESS_TOKEN."""
-    if _has_access_token(request):
-        return {"username": "dashboard", "guilds": [], "is_owner": True}
+    """Return the session user or raise 401."""
     user = request.session.get("user")
     if not user:
         raise HTTPException(status_code=401, detail="Not logged in")
     return user
 
 
-def _require_access_token(request: Request):
-    """Raise 401 unless the request carries a valid MAP_ACCESS_TOKEN."""
-    if not _has_access_token(request):
-        raise HTTPException(status_code=401, detail="Not authorized")
-
-
 async def _require_guild_access(request: Request, guild_id: int):
-    """Return user or raise 401/403. Bypassed by valid MAP_ACCESS_TOKEN."""
-    if _has_access_token(request):
-        return {"username": "dashboard", "guilds": [], "is_owner": True}
+    """Return the session user or raise 401/403."""
     user = _require_login(request)
     allowed_ids = {int(g["id"]) for g in user["guilds"]}
     if guild_id not in allowed_ids and not user.get("is_owner"):
         raise HTTPException(status_code=403, detail="Access denied")
     return user
-
-
-def _is_discord_activity(request: Request) -> bool:
-    """Check if request originates from a Discord Activity iframe."""
-    origin = request.headers.get("origin", "")
-    referer = request.headers.get("referer", "")
-    return any(d in origin or d in referer
-               for d in ("discord.com", "discordsays.com"))
 
 
 # ── Feed CRUD routes ──────────────────────────────────────────────────────────
@@ -871,35 +586,6 @@ async def calendar_delete(request: Request, guild_id: int, cal_id: int):
     async with pool.acquire() as conn:
         await conn.execute(
             "DELETE FROM calendars WHERE id=$1 AND guild_id=$2", cal_id, guild_id
-        )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
-# ── Map settings route ────────────────────────────────────────────────────────
-
-@app.post("/guild/{guild_id}/map/settings")
-async def map_settings_update(
-    request: Request,
-    guild_id: int,
-    region: str = Form(...),
-):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO map_settings (guild_id, region)
-               VALUES ($1,$2)
-               ON CONFLICT (guild_id) DO UPDATE SET region=$2""",
-            guild_id, region,
-        )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
-@app.post("/guild/{guild_id}/map/delete")
-async def map_delete(request: Request, guild_id: int):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "DELETE FROM map_settings WHERE guild_id=$1", guild_id
         )
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
@@ -1071,23 +757,6 @@ async def monitor_channel_update(
             await conn.execute(
                 "DELETE FROM feed_monitor_channels WHERE guild_id=$1", guild_id,
             )
-    return RedirectResponse(f"/guild/{guild_id}", status_code=303)
-
-
-# ── Map channel ─────────────────────────────────────────────────────────────
-
-@app.post("/guild/{guild_id}/map/channel")
-async def map_channel_update(
-    request: Request,
-    guild_id: int,
-    channel_id: Optional[str] = Form(None),
-):
-    await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE map_settings SET channel_id=$1 WHERE guild_id=$2",
-            int(channel_id) if channel_id else None, guild_id,
-        )
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
 
 
