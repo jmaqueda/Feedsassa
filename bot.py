@@ -86,7 +86,10 @@ COGS = ["cogs.feeds", "cogs.help", "cogs.feedback"]
 # ─── Enhanced Bot-Klasse ────────────────────────────────────────────────────
 class Tausendsassa(commands.Bot):
     def __init__(self):
-        super().__init__(command_prefix="!", intents=intents)
+        # Slash commands only. commands.Bot requires a prefix; when_mentioned
+        # (no prefix commands are registered) avoids its startup warning about
+        # the message content intent, which the "!" prefix would need.
+        super().__init__(command_prefix=commands.when_mentioned, intents=intents)
 
         self.cog_loggers: Dict[str, logging.Logger] = {}
 
