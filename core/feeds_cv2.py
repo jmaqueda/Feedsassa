@@ -19,7 +19,9 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
+from io import BytesIO
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 import discord
@@ -45,6 +47,64 @@ _GFYCAT_RE = re.compile(r"https?://(?:www\.)?gfycat\.com/[a-z0-9]+", re.IGNORECA
 _GIPHY_RE = re.compile(r"https?://(?:www\.)?giphy\.com/(?:gifs|embed)/[a-zA-Z0-9\-]+", re.IGNORECASE)
 _TENOR_RE = re.compile(r"https?://(?:www\.)?tenor\.com/view/[^\s]+", re.IGNORECASE)
 _VIDEO_HOSTS = [_REDGIFS_RE, _IMGUR_GIF_RE, _GFYCAT_RE, _GIPHY_RE, _TENOR_RE]
+
+# Image hosts that Discord's media proxy can't load (Cloudflare bot protection
+# answers it with a challenge, so the MediaGallery shows a broken tile). For
+# these the bot downloads the image itself and uploads it as an attachment.
+ATTACH_IMAGE_HOSTS = ("animenewsnetwork.com",)
+MAX_ATTACH_IMAGE_BYTES = 8 * 1024 * 1024
+_IMAGE_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png",
+              "image/webp": "webp", "image/gif": "gif"}
+# ANN's og:image is a 600x315 crop; the same path serves a 1200x630 crop.
+_ANN_CROP_RE = re.compile(r"/thumbnails/crop600x315")
+
+
+def needs_image_attachment(img_url: str) -> bool:
+    """True if this image must be uploaded rather than linked."""
+    host = (urlparse(img_url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in ATTACH_IMAGE_HOSTS)
+
+
+def _image_candidates(img_url: str) -> list[str]:
+    """URLs to try, best quality first, the original last."""
+    if "animenewsnetwork.com" in img_url and _ANN_CROP_RE.search(img_url):
+        return [_ANN_CROP_RE.sub("/thumbnails/crop1200x630", img_url), img_url]
+    return [img_url]
+
+
+async def fetch_image_attachment(
+    img_url: str,
+    session: aiohttp.ClientSession,
+    referer: str | None = None,
+    basename: str = "feed_image",
+) -> tuple[str, BytesIO] | None:
+    """Download an image for upload. Returns ("attachment://name.ext", data) or None."""
+    headers = {
+        # Same UA the og:image lookup already uses successfully against these hosts.
+        "User-Agent": "Mozilla/5.0 (compatible; RSS Bot/1.0; +https://example.com/bot)",
+        "Accept": "image/jpeg,image/png,image/gif,image/*;q=0.8",
+    }
+    if referer:
+        headers["Referer"] = referer
+    for candidate in _image_candidates(img_url):
+        try:
+            async with session.get(candidate, headers=headers,
+                                   timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                if resp.status != 200 or not ctype.startswith("image/"):
+                    log.debug("Image %s -> HTTP %s %s", candidate, resp.status, ctype)
+                    continue
+                data = await resp.read()
+        except Exception as exc:
+            log.debug("Image download failed for %s: %s", candidate, exc)
+            continue
+        if not data or len(data) > MAX_ATTACH_IMAGE_BYTES:
+            continue
+        ext = _IMAGE_EXT.get(ctype, "jpg")
+        return f"attachment://{basename}.{ext}", BytesIO(data)
+    log.warning("Could not download feed image %s", img_url)
+    return None
+
 
 def find_raw_video_url(entry_data: dict, entry_link: str = "") -> str | None:
     """Return an external video/GIF host URL for Discord auto-embed, or None.

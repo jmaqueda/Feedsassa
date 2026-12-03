@@ -110,6 +110,12 @@ Description text...        ← ≤800 chars, Reddit boilerplate stripped
 - **Bluesky**: `get_image_urls()` for all post images, template for static titles
 - **BBC**: `/976/` upscaled CDN images
 - **RedGifs**: API v2 → ffmpeg GIF conversion → `attachment://` in MediaGallery (guild `694270970558546051` only)
+- **Anime News Network**: RSS has no images; og:image lives behind Cloudflare, which Discord's media proxy can't pass (broken tile). Hosts in `feeds_cv2.ATTACH_IMAGE_HOSTS` are downloaded by the bot (crop600x315 → crop1200x630) and uploaded as `attachment://feed_image.*`; on failure the image is dropped. Edits re-upload the attachment.
+- **Placeholder og:images** (`feeds_thumbnails._is_placeholder_og_image`): og:images declared <200px or with `favicon`/`apple-touch-icon` in the path are ignored so the feed's own `media:thumbnail` etc. is used — e.g. Crunchyroll News (JS app) serves its 96x96 favicon as og:image on every article; the real image is in the RSS `media:thumbnail` (storyblok).
+- **YouTube videos** (`core/feeds_video.py`): CV2/embeds can't play video, so a bare-URL message follows the card (new posts only; crossposted too). Found in: entry link → entry text/media tags → embedded player on the article page (`<iframe>` src/data-src incl. wrappers like Anime Corner's `?yt_embed=ID`, `lite-youtube`, WP Rocket; plain links ignored) recorded during the og:image fetch → Crunchyroll stories API (`cr-news-api-service…/stories?slug=`, JS-only pages). YouTube channel feeds (`youtube.com/feeds/`) post the player alone; when an entry's link IS the video (LiveChart) the card keeps the headline but drops its image.
+- **X/Twitter posts**: entry links to `x.com|twitter.com/<user>/status/<id>` get the same card + follow-up, with the follow-up rewritten to FxEmbed (`feeds_video.X_FIX_DOMAIN = "fixupx.com"`, the same swap seriaati/embed-fixer uses) for full images/playable video. The card's Open button keeps the real x.com link; no og fetch to x.com.
+
+**Category filter:** `embed_template["categories"]` (list or comma string, case-insensitive) limits a feed to entries whose `<category>` matches any listed value — e.g. ANN `["Anime", "Manga"]`. Applied before the `max_items` slice. Set via `/feeds` → Manage → 🏷️ Categories; the Edit modal preserves it (and the `cv2` flag) when rebuilding the template.
 
 Posts via webhook with per-feed `username`/`avatar_url`.
 

@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS posted_entries (
     entry_link          TEXT,
     media_count         INTEGER,
     posted_at           TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    UNIQUE(guild_id, guid)
 );
 
 -- Global: Feed HTTP cache

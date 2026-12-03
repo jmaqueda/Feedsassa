@@ -153,12 +153,14 @@ class FeedDetailLayout(discord.ui.LayoutView):
         kind = "Bluesky" if _is_bluesky(feed["feed_url"]) else "RSS"
         enabled = feed.get("enabled", True)
         color = (feed.get("embed_template") or {}).get("color", 0x3498DB)
+        cats = _feed_categories(feed)
         container = discord.ui.Container(accent_colour=discord.Colour(BLURPLE))
         lines = [
             f"## 📰 {feed['name']}",
             f"-# {kind} · {_channel_name(guild, feed.get('channel_id'))} · {'✅ enabled' if enabled else '⏸ disabled'}",
             f"-# URL: {feed['feed_url']}",
             f"-# Color: #{color:06X} · Crosspost: {'on' if feed.get('crosspost') else 'off'}",
+            f"-# Categories: {', '.join(cats) if cats else 'all'}",
         ]
         container.add_item(discord.ui.TextDisplay("\n".join(lines)))
         row = discord.ui.ActionRow()
@@ -168,7 +170,61 @@ class FeedDetailLayout(discord.ui.LayoutView):
         row.add_item(_RemoveButton(cog, feed["name"]))
         row.add_item(_BackButton(cog))
         container.add_item(row)
+        row2 = discord.ui.ActionRow()
+        row2.add_item(_CategoriesButton(cog, feed))
+        container.add_item(row2)
         self.add_item(container)
+
+
+def _feed_categories(feed: dict) -> List[str]:
+    """Category filter as stored on the feed (original casing), [] if unset."""
+    raw = (feed.get("embed_template") or {}).get("categories") or []
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    return [str(c).strip() for c in raw if str(c).strip()]
+
+
+class _CategoriesModal(discord.ui.Modal):
+    def __init__(self, cog, feed: dict):
+        super().__init__(title=f"Categories: {feed['name']}"[:45])
+        self.cog = cog
+        self.feed = feed
+        self.cats_field = discord.ui.TextInput(
+            label="Only post these categories (comma-separated)",
+            placeholder="e.g. Anime, Manga — leave blank to post everything",
+            default=", ".join(_feed_categories(feed)),
+            required=False, max_length=300)
+        self.add_item(self.cats_field)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
+            return
+        cats = [c.strip() for c in self.cats_field.value.split(",") if c.strip()]
+        tpl = dict(self.feed.get("embed_template") or {})
+        if cats:
+            tpl["categories"] = cats
+        else:
+            tpl.pop("categories", None)
+        ok = await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"embed_template": tpl})
+        feeds = await self.cog.get_guild_feeds(interaction.guild.id)
+        feed = next((f for f in feeds if f["name"] == self.feed["name"]), self.feed)
+        await interaction.response.edit_message(view=FeedDetailLayout(self.cog, interaction.guild, feed))
+        msg = (f"✅ **`{self.feed['name']}` now posts only: {', '.join(cats)}**" if cats
+               else f"✅ **`{self.feed['name']}` posts all categories**")
+        await interaction.followup.send(
+            view=notice_view(msg if ok else "❌ **Update failed**", GREEN if ok else RED),
+            ephemeral=True)
+
+
+class _CategoriesButton(discord.ui.Button):
+    def __init__(self, cog, feed: dict):
+        super().__init__(label="🏷️ Categories", style=discord.ButtonStyle.secondary)
+        self.cog = cog
+        self.feed = feed
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(_CategoriesModal(self.cog, self.feed))
 
 
 class _ToggleButton(discord.ui.Button):
@@ -337,12 +393,20 @@ class _EditModal(discord.ui.Modal):
             return
         crosspost = cp in ("true", "1", "yes")
 
+        tpl = _build_embed_template(self.name_field.value, _normalize_feed_url(self.url_field.value), color_hex)
+        # Rebuilding the template must not drop settings stored alongside it
+        # (CV2 posting flag, category filter).
+        old_tpl = self.feed.get("embed_template") or {}
+        for key in ("cv2", "categories"):
+            if key in old_tpl:
+                tpl[key] = old_tpl[key]
+
         updates = {
             "name": self.name_field.value,
             "feed_url": _normalize_feed_url(self.url_field.value),
             "avatar_url": self.avatar_field.value or None,
             "crosspost": crosspost,
-            "embed_template": _build_embed_template(self.name_field.value, _normalize_feed_url(self.url_field.value), color_hex),
+            "embed_template": tpl,
         }
         old_name = self.feed.get("name")
         ok = await self.cog.update_feed(interaction.guild.id, old_name, updates)

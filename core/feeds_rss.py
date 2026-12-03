@@ -15,6 +15,7 @@ import feedparser
 import aiohttp
 
 from core.feeds_thumbnails import find_thumbnail
+from core.feeds_video import find_entry_video, is_youtube_feed
 from core.config import config
 
 # Configuration constants
@@ -116,6 +117,41 @@ def _strip_html(text: str) -> str:
     text = re.sub(r'&#(\d+);', lambda m: chr(int(m.group(1))), text)
 
     return text.strip()
+
+# Keys in embed_template that configure the feed rather than describe the post.
+# They are skipped when the template is rendered into an embed.
+_TEMPLATE_CONTROL_KEYS = {"categories"}
+
+
+def category_filter(feed_cfg: Dict[str, Any]) -> set[str]:
+    """Return the feed's category whitelist (lower-cased), or an empty set.
+
+    Stored as embed_template["categories"], either a list (["Anime", "Manga"])
+    or a comma-separated string ("Anime, Manga"). Empty = no filtering.
+    """
+    tpl = feed_cfg.get("embed_template") or {}
+    raw = tpl.get("categories") if isinstance(tpl, dict) else None
+    if not raw:
+        return set()
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    return {str(c).strip().lower() for c in raw if str(c).strip()}
+
+
+def _entry_categories(entry) -> set[str]:
+    """Lower-cased <category> values of an entry (feedparser exposes them as tags)."""
+    cats = set()
+    for tag in entry.get("tags", None) or []:
+        term = (tag.get("term") or tag.get("label") or "").strip().lower()
+        if term:
+            cats.add(term)
+    return cats
+
+
+def _entry_matches_categories(entry, wanted: set[str]) -> bool:
+    """True if no filter is set, or the entry has at least one wanted category."""
+    return not wanted or bool(_entry_categories(entry) & wanted)
+
 
 def _normalize_guid(guid: str, feed_url: str) -> str:
     """
@@ -238,7 +274,12 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
     max_items = feed_cfg.get("max_items", 3)
     url = feed_cfg.get("feed_url", "")
 
-    for entry in parsed.entries[:max_items]:
+    # Filter BEFORE slicing to max_items, otherwise a burst of off-topic items at
+    # the top of the feed would push matching items out of the window unseen.
+    wanted = category_filter(feed_cfg)
+    entries = [e for e in parsed.entries if _entry_matches_categories(e, wanted)]
+
+    for entry in entries[:max_items]:
         guid = entry.get("id") or entry.get("link") or entry.get("url")
         if not guid:
             continue
@@ -305,6 +346,21 @@ def _create_embed(entry, feed_cfg: Dict[str, Any], guild_id: int = None) -> Dict
     if not img.get("url") and thumb:
         embed["image"] = {"url": thumb}
 
+    # YouTube: posted as its own message so Discord shows a playable player
+    # (find_thumbnail above already fetched the article page, filling the cache).
+    video_url, link_is_video = find_entry_video(entry)
+    if video_url:
+        embed["_video_url"] = video_url
+        if link_is_video:
+            if is_youtube_feed(feed_cfg.get("feed_url", "")):
+                embed["_video_only"] = True  # player alone; it carries title + channel
+            else:
+                # e.g. LiveChart: the player below shows the thumbnail.
+                # [M2] Drop the key rather than leave "image": {}. Legacy-embed feeds
+                # send the dict as-is via Embed.from_dict; Discord accepts and ignores
+                # an empty image (verified live), so this only keeps the payload clean.
+                embed.pop("image", None)
+
     # Propagate author for "Posted by u/..." display. Kept under a private
     # key: a bare string in embed["author"] is serialized as-is on the legacy
     # webhook path, which Discord rejects (400/50035 "Expected an
@@ -365,6 +421,6 @@ def _render_template(template: Dict[str, Any],
             return {k: _fmt(v) for k, v in value.items()}
         return value
 
-    embed = _fmt(template)
+    embed = _fmt({k: v for k, v in (template or {}).items() if k not in _TEMPLATE_CONTROL_KEYS})
     embed["timestamp"] = _fmt_timestamp(published, guild_id)
     return embed

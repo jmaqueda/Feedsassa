@@ -1,6 +1,7 @@
 # cogs/feeds.py
 
 import asyncio
+import io
 import os
 from datetime import datetime
 from typing import Dict, Optional, List
@@ -21,6 +22,7 @@ from core.config import config
 from core.validation import ConfigValidator
 from core.timezone_util import get_current_time, get_current_timestamp
 from core import feeds_cv2
+from core import feeds_video
 from discord.webhook.async_ import _WebhookState
 
 
@@ -500,6 +502,18 @@ class FeedCog(commands.Cog):
                 guid = e.get("guid")
                 entry_link = e.get("entry_link")
 
+                # The entry IS a YouTube video: bare URL -> Discord's native player.
+                if e.get("_video_url") and e.get("_video_only"):
+                    if not is_update:
+                        await self._post_raw_video_url(channel, feed_cfg, e, guild_id, guid,
+                                                       e["_video_url"], False, None)
+                        posts_made += 1
+                    else:
+                        # [C1] Nothing to edit on a bare-URL post, but it isn't a failure:
+                        # p+u == 0 would count toward poll_loop's feed auto-delete.
+                        updates_made += 1
+                    continue
+
                 if is_update and message_info:
                     message_id, old_channel_id = message_info
                     if old_channel_id == channel.id:
@@ -536,6 +550,9 @@ class FeedCog(commands.Cog):
                             await msg.publish()
                         except discord.HTTPException as exc:
                             self.log.warning("Publish failed for %s: %s", name, exc)
+
+                    if not is_update:
+                        await self._post_video_followup(channel, feed_cfg, e, entry_link)
 
             except asyncpg.exceptions.ForeignKeyViolationError:
                 # The feed was deleted out-of-band (e.g. via the webapp dashboard)
@@ -579,6 +596,17 @@ class FeedCog(commands.Cog):
                     await self._post_raw_video_url(channel, feed_cfg, e, guild_id, guid, video_url, is_update, message_info)
                     posts_made += 1
                     continue
+                # The entry IS a YouTube video: bare URL -> Discord's native player.
+                if e.get("_video_url") and e.get("_video_only"):
+                    if not is_update:  # a re-post would just duplicate the player
+                        await self._post_raw_video_url(channel, feed_cfg, e, guild_id, guid,
+                                                       e["_video_url"], False, None)
+                        posts_made += 1
+                    else:
+                        # [C1] Nothing to edit on a bare-URL post, but it isn't a failure:
+                        # p+u == 0 would count toward poll_loop's feed auto-delete.
+                        updates_made += 1
+                    continue
                 # Collect images: cookie-based Reddit gallery + RedGifs
                 gallery_images = None
                 attach_files = None
@@ -598,10 +626,34 @@ class FeedCog(commands.Cog):
                             except Exception:
                                 pass
 
-                # Compute media resolution count for dashboard markers
-                media_count = (len(gallery_images) if gallery_images else 0) + (len(attach_files) if attach_files else 0)
+                # Hosts Discord can't hotlink (e.g. ANN behind Cloudflare): download
+                # the image and upload it, or drop it rather than show a broken tile.
+                if not gallery_images and not attach_files:
+                    img_url = (e.get("image") or {}).get("url", "")
+                    if img_url and feeds_cv2.needs_image_attachment(img_url):
+                        att = await feeds_cv2.fetch_image_attachment(
+                            img_url, await self._get_session(), referer=entry_link)
+                        if att:
+                            gallery_images = [att[0]]
+                            attach_files = [att]
+                        else:
+                            e["image"] = {}
+
+                # Compute media resolution count for dashboard markers (an
+                # attachment shown in the gallery is one item, not two)
+                media_refs = set(gallery_images or []) | {ref for ref, _ in (attach_files or [])}
+                media_count = len(media_refs)
 
                 view = feeds_cv2.build_entry_view(e, name, int(color), gallery_images=gallery_images, guild_id=int(guild_id))
+
+                def _make_files() -> list:
+                    # Fresh discord.File objects per request: a File is consumed
+                    # once sent, so a failed edit must not leave the post empty.
+                    out = []
+                    for ref, data in (attach_files or [])[:feeds_cv2.MAX_MEDIA_ITEMS]:
+                        raw = data.getvalue() if hasattr(data, "getvalue") else data
+                        out.append(discord.File(io.BytesIO(raw), filename=ref.split("://", 1)[-1]))
+                    return out
 
                 if is_update and message_info:
                     message_id, old_channel_id = message_info
@@ -610,7 +662,12 @@ class FeedCog(commands.Cog):
                         try:
                             webhook = await self._get_or_create_webhook(channel, name)
                             if webhook:
-                                await webhook.edit_message(message_id, view=view)
+                                edit_kwargs = dict(view=view)
+                                if attach_files:
+                                    # attachment:// refs in the view must match the
+                                    # message's attachments, so replace them too.
+                                    edit_kwargs["attachments"] = _make_files()
+                                await webhook.edit_message(message_id, **edit_kwargs)
                                 self.log.info("Updated CV2 message for %s", name)
                                 await rss.mark_entry_posted(
                                     guild_id, guid, message_id, channel.id,
@@ -634,11 +691,7 @@ class FeedCog(commands.Cog):
                 # Post new CV2 message via webhook
                 webhook = await self._get_or_create_webhook(channel, name)
                 # Convert attachment refs to discord.File objects
-                files = []
-                if attach_files:
-                    for ref, data in attach_files[:feeds_cv2.MAX_MEDIA_ITEMS]:
-                        fname = ref.split("://", 1)[-1]
-                        files.append(discord.File(data, filename=fname))
+                files = _make_files()
                 if webhook:
                     kwargs = dict(view=view, username=name,
                                   avatar_url=feed_cfg.get("avatar_url"), wait=True)
@@ -664,6 +717,9 @@ class FeedCog(commands.Cog):
                         except discord.HTTPException as exc:
                             self.log.warning("Publish failed for %s: %s", name, exc)
 
+                    if not is_update:
+                        await self._post_video_followup(channel, feed_cfg, e, entry_link)
+
             except asyncpg.exceptions.ForeignKeyViolationError:
                 # The feed was deleted out-of-band (e.g. via the webapp dashboard)
                 # while still in our cache. The message above is already posted;
@@ -674,6 +730,35 @@ class FeedCog(commands.Cog):
                 self.log.exception("Failed to process CV2 entry for %s: %s", name, ex)
 
         return posts_made, updates_made
+
+    async def _post_video_followup(self, channel, feed_cfg: dict, entry: dict, entry_link: str):
+        """Post an article's YouTube video as a bare URL right below its card.
+
+        Cards (CV2 or embed) can't hold a playable YouTube player; a message
+        whose content is just the URL gets Discord's native player. Failures
+        are logged only — the card itself is already posted and recorded.
+        """
+        name = feed_cfg.get("name")
+        try:
+            video_url = entry.get("_video_url")
+            if not video_url and entry_link:
+                video_url = await feeds_video.resolve_site_video(entry_link, await self._get_session())
+            if not video_url:
+                return
+            webhook = await self._get_or_create_webhook(channel, name)
+            if webhook:
+                msg = await webhook.send(content=video_url, username=name,
+                                         avatar_url=feed_cfg.get("avatar_url"), wait=True)
+            else:
+                msg = await channel.send(content=video_url)
+            self.log.info("Posted video for %s: %s", name, video_url)
+            if msg and feed_cfg.get("crosspost"):
+                try:
+                    await msg.publish()
+                except discord.HTTPException as exc:
+                    self.log.warning("Publish failed for %s video: %s", name, exc)
+        except Exception:
+            self.log.warning("Video follow-up failed for %s", name, exc_info=True)
 
     async def _post_raw_video_url(self, channel, feed_cfg: dict, entry: dict, guild_id: int,
                                    guid: str, video_url: str, is_update: bool, message_info):
@@ -707,6 +792,11 @@ class FeedCog(commands.Cog):
                                         self.bot.db, feed_id=feed_cfg.get("id"),
                                         entry_link=entry.get("entry_link"),
                                         media_count=1)
+            if feed_cfg.get("crosspost"):
+                try:
+                    await msg.publish()
+                except discord.HTTPException as exc:
+                    self.log.warning("Publish failed for %s: %s", name, exc)
 
     @tasks.loop(minutes=POLL_INTERVAL_MINUTES, reconnect=True)
     async def poll_loop(self):

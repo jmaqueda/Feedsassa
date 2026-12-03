@@ -1,14 +1,46 @@
 # core/thumbnails.py
+from html import unescape
 from typing import Any, Optional
 import requests
 import re
 import feedparser
 from urllib.parse import urljoin, urlparse
 
+from core.feeds_video import is_x_status, remember_page_video
+
 # Regex patterns for finding images in HTML
 _IMG_REGEX = re.compile(r'<img[^>]+src=[\'"]([^\'"]+)[\'"]', re.IGNORECASE)
 _OG_IMAGE_REGEX = re.compile(r'<meta[^>]+property=[\'"]og:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', re.IGNORECASE)
 _OG_IMAGE_REGEX_ALT = re.compile(r'<meta[^>]+content=[\'"]([^\'"]+)[\'"][^>]+property=[\'"]og:image[\'"]', re.IGNORECASE)
+
+# Site-wide placeholder og:images (e.g. Crunchyroll News, a JS single-page app,
+# serves its 96x96 favicon on every article until JS swaps in the real image).
+# Rejecting them lets find_thumbnail fall through to the feed's own media tags.
+_MIN_OG_DIMENSION = 200
+_PLACEHOLDER_PATH_RE = re.compile(r'favicon|apple-touch-icon', re.IGNORECASE)
+
+
+def _og_dimension(html: str, prop: str) -> Optional[int]:
+    """Value of og:image:width / og:image:height if declared, else None."""
+    for pattern in (
+        rf'<meta[^>]+property=[\'"]{prop}[\'"][^>]+content=[\'"](\d+)[\'"]',
+        rf'<meta[^>]+content=[\'"](\d+)[\'"][^>]+property=[\'"]{prop}[\'"]',
+    ):
+        m = re.search(pattern, html, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _is_placeholder_og_image(html: str, img_url: str) -> bool:
+    """True for favicons/app icons or images declared smaller than 200px."""
+    if _PLACEHOLDER_PATH_RE.search(urlparse(img_url).path):
+        return True
+    for prop in ("og:image:width", "og:image:height"):
+        dim = _og_dimension(html, prop)
+        if dim is not None and dim < _MIN_OG_DIMENSION:
+            return True
+    return False
 
 APPVIEW = "https://public.api.bsky.app/xrpc"
 
@@ -90,14 +122,18 @@ def _fetch_og_image_from_url(url: str) -> Optional[str]:
             return None
             
         html = response.text
-        
+        # Same page, no extra request: note any embedded YouTube video for the post.
+        remember_page_video(url, html)
+
         # Try both variants of og:image meta tag
         match = _OG_IMAGE_REGEX.search(html)
         if not match:
             match = _OG_IMAGE_REGEX_ALT.search(html)
             
         if match:
-            og_image_url = match.group(1)
+            og_image_url = unescape(match.group(1))  # &amp; in query strings
+            if _is_placeholder_og_image(html, og_image_url):
+                return None
             # Handle relative URLs
             if og_image_url.startswith('//'):
                 og_image_url = 'https:' + og_image_url
@@ -131,7 +167,8 @@ def find_thumbnail(entry: Any) -> Optional[str]:
     # 1. OpenGraph image from entry URL (NEW - highest priority)
     # Skip OpenGraph for Bluesky posts to avoid getting profile pictures instead of post images
     entry_url = entry.get('link') or entry.get('url')
-    if entry_url and "bsky.app/profile" not in entry_url:
+    # Also skip X posts: x.com pages are JS-only, and the post is shown via FxEmbed.
+    if entry_url and "bsky.app/profile" not in entry_url and not is_x_status(entry_url):
         og_image = _fetch_og_image_from_url(entry_url)
         if og_image:
             return og_image
