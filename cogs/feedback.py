@@ -22,7 +22,7 @@ class FeedbackModal(discord.ui.Modal, title="Feedback"):
     message = discord.ui.TextInput(
         label="Your message",
         style=discord.TextStyle.long,
-        placeholder="What would you like to tell Caspar?",
+        placeholder="What would you like to tell the bot owner?",
         required=True,
         max_length=2000,
     )
