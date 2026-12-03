@@ -44,22 +44,6 @@ class GuildTimezone:
 
 
 @dataclass
-class ModerationConfig:
-    """Moderation settings per guild."""
-    guild_id: int
-    member_log_webhook: Optional[str] = None
-    join_role_id: Optional[int] = None
-
-    @classmethod
-    def from_record(cls, record) -> 'ModerationConfig':
-        return cls(
-            guild_id=record['guild_id'],
-            member_log_webhook=record.get('member_log_webhook'),
-            join_role_id=record.get('join_role_id'),
-        )
-
-
-@dataclass
 class Feed:
     """RSS/Atom feed configuration."""
     id: Optional[int] = None

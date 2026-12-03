@@ -80,7 +80,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
-COGS = ["cogs.feeds", "cogs.moderation", "cogs.help", "cogs.feedback"]
+COGS = ["cogs.feeds", "cogs.help", "cogs.feedback"]
 
 # ─── Enhanced Bot-Klasse ────────────────────────────────────────────────────
 class Tausendsassa(commands.Bot):

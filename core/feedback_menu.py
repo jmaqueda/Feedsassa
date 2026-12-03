@@ -7,7 +7,6 @@ import discord
 
 SUBJECT_OPTIONS = [
     discord.SelectOption(label="📰 Feeds", value="feeds"),
-    discord.SelectOption(label="🛡️ Moderation", value="moderation"),
     discord.SelectOption(label="💡 Proposals", value="proposals"),
     discord.SelectOption(label="💬 Other", value="other"),
 ]
