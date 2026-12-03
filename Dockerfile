@@ -10,22 +10,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies for geopandas, GDAL, and PostgreSQL
+# System packages: only curl (for debugging). Every Python dependency ships a
+# wheel or is pure Python, so no compiler is needed. ffmpeg is not installed:
+# it was only used for the RedGifs → GIF conversion, which is limited to the
+# upstream developer's server (media_downloader logs a warning and falls back
+# to the MP4 if it ever runs). Add it back if you enable that for your server.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libgdal-dev \
-    libgeos-dev \
-    libproj-dev \
-    gdal-bin \
-    libpq-dev \
-    ffmpeg \
     curl \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
-
-# Set GDAL environment variables
-ENV CPLUS_INCLUDE_PATH=/usr/include/gdal \
-    C_INCLUDE_PATH=/usr/include/gdal
 
 # Copy requirements first for better caching
 COPY requirements.txt .

@@ -161,10 +161,8 @@ class SystemValidator:
             'discord': 'discord.py',
             'aiohttp': 'aiohttp',
             'feedparser': 'feedparser',
-            'psutil': 'psutil',
             'requests': 'requests',
             'yaml': 'PyYAML',
-            'PIL': 'Pillow'
         }
         
         missing_packages = []
