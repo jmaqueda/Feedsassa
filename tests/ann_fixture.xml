@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Anime News Network - News</title>
+    <link>https://www.animenewsnetwork.com/news/</link>
+    <description>ANN RSS feed</description>
+    <language>en-US</language>
+    <item>
+      <title>Live-Action Watashitachi wa Mutsū Renai ga Shitai Series Unveils Cast</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-29/live-action-watashitachi/.244307</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.244307</guid>
+      <description>Former AKB idol Rina Kawaei stars in show about romance in modern era</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Live-Action</category>
+    </item>
+    <item>
+      <title>Japan's Video Game Rankings, November 16-22</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-29/japan-video-game-rankings-november-16-22/.244293</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.244293</guid>
+      <description>&lt;cite&gt;Grand Theft Auto VI&lt;/cite&gt; debuts at #1 with 200,759 copies sold</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Games</category>
+    </item>
+    <item>
+      <title>Korea's EBS TV Network to Premiere 5 Generative AI-Assisted Animated Series</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-28/korea-ebs/.244244</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.244244</guid>
+      <description>Series premiere in December</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Korean</category>
+        <category>Animation</category>
+        <category>AI</category>
+    </item>
+    <item>
+      <title>The World's Strongest Witch Anime Casts Minami Takahashi</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-29/the-world-strongest-witch-anime-casts-minami-takahashi/.244311</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.244311</guid>
+      <description>Takahashi starts playing critical character Marlireen in episode 9 on Wednesday</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Anime</category>
+    </item>
+    <item>
+      <title>Shirokuro's Mobgao Reijō Manga Gets TV 'Light Anime' Starting on January 7</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-28/shirokuro-mobgao-reijo-manga/.244281</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.244281</guid>
+      <description>Light anime premieres in January</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Manga</category>
+        <category>Anime</category>
+    </item>
+    <item>
+      <title>Sty's Sorcery Emperor's Aide Novels Get Manga Adaptation</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-28/sty-novels-manga/.244083</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.244083</guid>
+      <description>Manga adaptation launches</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Novels</category>
+        <category>Manga</category>
+    </item>
+    <item>
+      <title>Fuyu Yukimiya Launches Girl Meets Cakeboy Manga</title>
+      <link>https://www.animenewsnetwork.com/news/2026-11-28/fuyu-yukimiya-launches-girl-meets-cakeboy-manga/.243920</link>
+      <guid isPermaLink="true">https://www.animenewsnetwork.com/cms/.243920</guid>
+      <description>Manga launches in Dessert</description>
+      <pubDate>PUBDATE</pubDate>
+        <category>Manga</category>
+    </item>
+  </channel>
+</rss>
