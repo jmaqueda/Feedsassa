@@ -27,7 +27,7 @@ import socket
 import datetime as dt
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -43,7 +43,19 @@ from starlette.middleware.sessions import SessionMiddleware
 from core.colors import ColorUtil, get_discord_embed_color
 
 load_dotenv()
+
+# The panel's own log lines (uvicorn's access log is separate). LOG_LEVEL=DEBUG
+# adds admin checks, bot API answers, refused channels and URLs, and image
+# requests. Never log tokens, cookies or webhook URLs.
 log = logging.getLogger("webapp")
+if not log.handlers:
+    _log_handler = logging.StreamHandler()
+    _log_handler.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"))
+    log.addHandler(_log_handler)
+    log.propagate = False
+_log_level = logging.getLevelName(os.getenv("LOG_LEVEL", "INFO").strip().upper())
+log.setLevel(_log_level if isinstance(_log_level, int) else logging.INFO)
 
 # ── Config ───────────────────────────────────────────────────────────────────
 DISCORD_CLIENT_ID     = os.getenv("DISCORD_CLIENT_ID", "")
@@ -217,16 +229,28 @@ templates.env.globals["now"] = __import__("datetime").datetime.utcnow
 BOT_API_BASE = os.getenv("BOT_API_BASE", "http://tausendsassa-bot:8090")
 
 
-async def _fetch_bot_api(path: str) -> list[dict] | dict | None:
-    """Fetch data from the bot's internal API. Returns None on failure."""
+async def _bot_api_get(path: str) -> tuple[Optional[int], Any]:
+    """(HTTP status, parsed JSON or None) from the bot's internal API, or
+    (None, None) if the bot can't be reached."""
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(f"{BOT_API_BASE}{path}")
-            if resp.status_code == 200:
-                return resp.json()
-    except Exception:
-        pass
-    return None
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Bot API unreachable (GET %s): %r", path, exc)
+        return None, None
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    if resp.status_code != 200:
+        log.debug("Bot API GET %s -> %d %r", path, resp.status_code, body)
+    return resp.status_code, body
+
+
+async def _fetch_bot_api(path: str) -> list[dict] | dict | None:
+    """Fetch data from the bot's internal API. Returns None on failure."""
+    status, body = await _bot_api_get(path)
+    return body if status == 200 else None
 
 
 async def _post_bot_api(path: str, json: dict) -> dict | None:
@@ -235,7 +259,8 @@ async def _post_bot_api(path: str, json: dict) -> dict | None:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(f"{BOT_API_BASE}{path}", json=json)
             return {"status": resp.status_code, **resp.json()}
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Bot API unreachable (POST %s): %r", path, exc)
         return None
 
 
@@ -281,12 +306,16 @@ async def auth_callback(
 ):
     """Handle Discord OAuth2 callback, establish session."""
     if error:
+        log.info("Login cancelled at Discord: %s", error[:100])
         return RedirectResponse("/login?error=access_denied")
     if not code:
+        log.info("Login callback without a code")
         return RedirectResponse("/login?error=no_code")
 
     expected_state = request.session.pop("oauth_state", None)
     if not state or state != expected_state:
+        log.warning("Login refused: the OAuth state doesn't match (an old or reused login "
+                    "link, or the session cookie was lost on the way back)")
         return RedirectResponse("/login?error=invalid_state")
 
     async with httpx.AsyncClient() as client:
@@ -302,6 +331,11 @@ async def auth_callback(
             },
         )
         if token_resp.status_code != 200:
+            # Discord's error body names the problem (e.g. invalid_client,
+            # invalid_grant); it never contains the secret or the code.
+            log.warning("Login failed: token exchange -> %d %s. Check DISCORD_CLIENT_ID, "
+                        "DISCORD_CLIENT_SECRET and that %s is a redirect URI of the app.",
+                        token_resp.status_code, token_resp.text[:200], REDIRECT_URI)
             return RedirectResponse("/login?error=token_exchange_failed")
 
         access_token = token_resp.json()["access_token"]
@@ -310,12 +344,14 @@ async def auth_callback(
         # 2. Fetch user identity
         user_resp = await client.get(f"{DISCORD_API}/users/@me", headers=headers)
         if user_resp.status_code != 200:
+            log.warning("Login failed: Discord user lookup -> %d", user_resp.status_code)
             return RedirectResponse("/login?error=user_fetch_failed")
         user_data = user_resp.json()
 
         # 3. Fetch user's guild list
         guilds_resp = await client.get(f"{DISCORD_API}/users/@me/guilds", headers=headers)
         if guilds_resp.status_code != 200:
+            log.warning("Login failed: Discord server list -> %d", guilds_resp.status_code)
             return RedirectResponse("/login?error=guilds_fetch_failed")
         guilds_data = guilds_resp.json()
 
@@ -335,8 +371,11 @@ async def auth_callback(
                 "icon": g.get("icon"),
             })
 
+    log.debug("Login: user %s is in %d servers, the bot in %d", user_id, len(guilds_data), len(bot_guild_ids))
     if not admin_guilds and not is_owner:
+        log.info("Login refused: user %s isn't an admin of any server the bot is in", user_id)
         return RedirectResponse("/login?error=no_admin_guilds")
+    log.info("Login: user %s, %d server(s)%s", user_id, len(admin_guilds), " (bot owner)" if is_owner else "")
 
     request.session["user"] = {
         "id": str(user_data["id"]),
@@ -471,16 +510,24 @@ async def _still_admin(guild_id: int, user: dict) -> bool:
     The server list in the session comes from login and lasts 7 days, so for
     everyone but the bot owner the bot is asked whether the user still has
     administrator permission there (it caches answers for a minute). If the
-    bot can't answer (restarting, unreachable), the login-time list decides,
-    so a bot restart doesn't lock admins out.
+    bot can't answer (restarting, unreachable, Discord lookup failed), the
+    login-time list decides, so a bot restart doesn't lock admins out. "Not in
+    that server" (the bot left it) is an answer: no access.
     """
     if user.get("is_owner"):
         return True
     if guild_id not in {int(g["id"]) for g in user.get("guilds", [])}:
         return False
-    answer = await _fetch_bot_api(f"/api/bot/guild/{guild_id}/admin/{user.get('id')}")
-    if isinstance(answer, dict) and "admin" in answer:
+    status, answer = await _bot_api_get(f"/api/bot/guild/{guild_id}/admin/{user.get('id')}")
+    if status == 200 and isinstance(answer, dict) and "admin" in answer:
+        log.debug("Admin check: user %s in guild %s -> %s", user.get("id"), guild_id, answer["admin"])
+        if not answer["admin"]:
+            log.info("User %s is no longer an admin of guild %s: access refused", user.get("id"), guild_id)
         return bool(answer["admin"])
+    # The bot's own 404 (JSON), not a route an older bot doesn't have yet.
+    if status == 404 and isinstance(answer, dict) and answer.get("error") == "guild not found":
+        log.info("The bot isn't in guild %s: access refused for user %s", guild_id, user.get("id"))
+        return False
     log.warning("Couldn't confirm user %s is still an admin of guild %s; using the login-time list",
                 user.get("id"), guild_id)
     return True
@@ -503,6 +550,7 @@ async def _log_event(guild_id: int, kind: str, message: str, user: dict,
     Runs after the change, on its own connection, so a missing table (migration
     002 not applied) can never undo the change itself. Never raises."""
     actor_id = str(user.get("id") or "")
+    log.info("Guild %s: %s by user %s: %s", guild_id, kind, actor_id or "?", message)
     try:
         async with pool.acquire() as conn:
             await conn.execute(
@@ -538,10 +586,13 @@ def _checked_channel(channel_id: str, channels: Optional[list]) -> tuple[Optiona
     try:
         cid = int(str(channel_id).strip())
     except ValueError:
+        log.info("Channel refused: %r isn't a channel ID", str(channel_id)[:40])
         return None, "Pick a channel. Nothing was saved."
     if channels is None:
+        log.warning("Channel %s refused: the bot couldn't list this server's channels", cid)
         return None, "Couldn't reach the bot to check the channel. Nothing was saved; try again in a moment."
     if str(cid) not in {str(ch["id"]) for ch in channels}:
+        log.info("Channel %s refused: not a text channel of this server", cid)
         return None, "That channel isn't a text channel of this server. Nothing was saved."
     return cid, None
 
@@ -744,30 +795,38 @@ async def feed_toggle(request: Request, guild_id: int, feed_id: int):
 
 # ── Feed URL validation ─────────────────────────────────────────────────────
 
-async def _url_problem(url: str) -> Optional[str]:
-    """Why the panel won't fetch this URL, or None if it's fine.
+async def _public_addresses(url: str) -> tuple[list[str], Optional[str]]:
+    """(addresses to connect to, None) if the panel may fetch this URL, else
+    ([], why not).
 
     The panel runs next to the bot API and the database, so it only fetches
-    http(s) URLs whose host resolves to public addresses: no loopback, private
-    (Docker network included), link-local or reserved ranges.
+    http(s) URLs whose host resolves to public addresses only: no loopback,
+    private (Docker network included), link-local or reserved ranges. The
+    caller connects to these addresses, not the host name: looking the name up
+    again could get a different, internal answer (DNS rebinding).
     """
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        return "Only http:// and https:// URLs can be checked."
+        return [], "Only http:// and https:// URLs can be checked."
     try:
         port = parts.port or (443 if parts.scheme == "https" else 80)
         infos = await asyncio.get_running_loop().getaddrinfo(
             parts.hostname, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError, ValueError):
-        return "Host not found."
+        return [], "Host not found."
+    addresses: list[str] = []
     for info in infos:
         try:
             address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
         except ValueError:
-            return "That address can't be checked."
+            return [], "That address can't be checked."
         if not address.is_global:
-            return "That address is inside a private network, so it isn't checked."
-    return None
+            return [], "That address is inside a private network, so it isn't checked."
+        if str(address) not in addresses:
+            addresses.append(str(address))
+    if not addresses:
+        return [], "Host not found."
+    return addresses, None
 
 
 @app.post("/api/validate/feed-url")
@@ -775,8 +834,9 @@ async def validate_feed_url(request: Request):
     """Check a feed URL for the add/edit forms: reachable, and looks like a feed.
 
     Logged-in users only, and never inside the server's own network
-    (_url_problem). Redirects aren't followed, so a public URL can't bounce
-    the request to an internal one; a redirect still counts as reachable.
+    (_public_addresses), connecting to an address that was checked. Redirects
+    aren't followed, so a public URL can't bounce the request to an internal
+    one; a redirect still counts as reachable.
     """
     _require_login(request)
     try:
@@ -786,15 +846,34 @@ async def validate_feed_url(request: Request):
     url = (body.get("url") or "").strip()
     if not url:
         return JSONResponse({"valid": False, "error": "URL required"}, status_code=400)
-    problem = await _url_problem(url)
+    addresses, problem = await _public_addresses(url)
+    host = urlsplit(url).hostname
     if problem:
+        log.info("Feed URL check refused for %s: %s", host, problem)
         return JSONResponse({"valid": False, "error": problem})
     try:
+        target = httpx.URL(url)
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
-            resp = await client.get(url, headers={
-                "User-Agent": "Tausendsassa/1.0 (Feed Validator)",
-                "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
-            })
+            for i, address in enumerate(addresses[:3]):  # the next one if a connect fails
+                try:
+                    resp = await client.get(
+                        target.copy_with(host=address),
+                        headers={
+                            "Host": target.netloc.decode("ascii"),
+                            "User-Agent": "Tausendsassa/1.0 (Feed Validator)",
+                            "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+                        },
+                        # TLS still checks the certificate against the host name.
+                        extensions={"sni_hostname": target.raw_host.decode("ascii")}
+                        if target.scheme == "https" else None,
+                    )
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    log.debug("Feed URL check %s: connecting to %s failed: %r", host, address, exc)
+                    if i == min(len(addresses), 3) - 1:
+                        raise
+        log.debug("Feed URL check %s (%s) -> %d %s", host, address, resp.status_code,
+                  resp.headers.get("content-type", ""))
         content_type = resp.headers.get("content-type", "")
         is_xml = any(t in content_type for t in ("xml", "rss", "atom"))
         return JSONResponse({
@@ -804,6 +883,7 @@ async def validate_feed_url(request: Request):
             "is_feed": is_xml or ".xml" in url or "/feed" in url or "/rss" in url,
         })
     except Exception as e:
+        log.info("Feed URL check for %s failed: %r", host, e)
         return JSONResponse({"valid": False, "error": str(e)[:200]})
 
 
@@ -1004,6 +1084,8 @@ async def feedback_dm_reply(
         await _log_event(guild_id, "feedback_replied",
                          f"Replied by DM to feedback #{feedback_id}.", user)
     else:
+        log.warning("DM reply to feedback #%s of guild %s failed: %s", feedback_id, guild_id,
+                    result.get("error", "unknown error"))
         request.session["flash"] = {"type": "error", "text": f"DM failed: {result.get('error', 'unknown error')}"}
     return RedirectResponse(f"/guild/{guild_id}#feedback", status_code=303)
 
@@ -1040,6 +1122,8 @@ async def feedback_message_image(request: Request, guild_id: int, message_id: in
         )
     mime = _safe_image_type(row["image_mime"]) if row else None
     if mime is None:
+        log.debug("Feedback image %s of guild %s not served: %s", message_id, guild_id,
+                  "no such image in this server" if row is None else f"type {row['image_mime']!r}")
         raise HTTPException(status_code=404, detail="Image not found")
     return Response(bytes(row["image"]), media_type=mime, headers={
         "X-Content-Type-Options": "nosniff",

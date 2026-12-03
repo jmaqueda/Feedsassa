@@ -257,18 +257,24 @@ async def handle_dm(request: web.Request) -> web.Response:
         try:
             user = await bot.fetch_user(user_id)
         except discord.NotFound:
+            log.warning("DM for feedback #%s not sent: user=%s not found", feedback_id, user_id)
             return web.json_response({"ok": False, "error": "user not found"}, status=404)
         except Exception as exc:
+            log.warning("DM for feedback #%s not sent: looking up user=%s failed: %r",
+                        feedback_id, user_id, exc)
             return web.json_response({"ok": False, "error": f"failed to fetch user: {exc}"}, status=500)
 
     try:
         await user.send(message)
     except discord.Forbidden:
+        log.info("DM for feedback #%s not sent: user=%s has DMs closed or shares no server",
+                 feedback_id, user_id)
         return web.json_response(
             {"ok": False, "error": "user has DMs disabled or shares no guild with the bot"},
             status=403,
         )
     except discord.HTTPException as exc:
+        log.warning("DM for feedback #%s to user=%s failed: %s", feedback_id, user_id, exc)
         return web.json_response({"ok": False, "error": f"failed to send DM: {exc}"}, status=500)
 
     # Persist the outgoing message to the feedback conversation thread.
@@ -292,7 +298,7 @@ async def handle_dm(request: web.Request) -> web.Response:
     except Exception:
         log.exception("Failed to record outgoing DM for user=%s", user_id)
 
-    log.info("DM sent to user=%s", user_id)
+    log.info("DM sent to user=%s for feedback #%s", user_id, feedback_id)
     return web.json_response({"ok": True})
 
 

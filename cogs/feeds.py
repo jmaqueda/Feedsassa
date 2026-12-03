@@ -156,8 +156,8 @@ class FeedCog(commands.Cog):
         got through). After FAILURE_THRESHOLD consecutive such cycles the feed
         is turned off, not deleted: its settings stay, and an admin can enable
         it again in /feeds or the web panel once the cause is fixed. Each step
-        goes to the guild's web panel Log with `reason`; turning it off is also
-        posted in the server's feed monitor channel, if one is set.
+        goes to the guild's web panel Log with `reason`; the first failure and
+        turning it off are also posted in the server's feed alerts channel.
         """
         name = feed_cfg.get("name")
         st = self.stats.setdefault(guild_id, {}).setdefault(
@@ -174,6 +174,11 @@ class FeedCog(commands.Cog):
                 f"Couldn't deliver new entries ({count}/{FAILURE_THRESHOLD}): {reason}. "
                 f"The feed is turned off after {FAILURE_THRESHOLD} failed polls in a row.",
                 feed_cfg)
+            if count == 1:  # once per streak: later polls only go to the Log
+                await self._notify_monitor(
+                    guild_id, feed_cfg, "⚠️",
+                    f"couldn't deliver new entries: {reason}. It's turned off after "
+                    f"{FAILURE_THRESHOLD} failed polls in a row unless that's fixed.")
             return
 
         feed_id = feed_cfg.get("id")
@@ -211,6 +216,8 @@ class FeedCog(commands.Cog):
             self.log.warning("Couldn't read the monitor channel of guild %s", guild_id, exc_info=True)
             return
         if not channel_id:
+            self.log.debug("No feed alerts channel in guild %s: alert for '%s' not posted",
+                           guild_id, feed_cfg.get("name"))
             return
         channel = self.bot.get_channel(channel_id)
         # get_channel() searches every server: only post inside this one.
@@ -225,6 +232,13 @@ class FeedCog(commands.Cog):
         except discord.HTTPException as exc:
             self.log.warning("Couldn't post in the monitor channel #%s of guild %s: %s",
                              getattr(channel, "name", channel_id), guild_id, exc)
+            return
+        except Exception:  # network errors, timeouts: an alert must never stop polling
+            self.log.warning("Couldn't post in the monitor channel #%s of guild %s",
+                             getattr(channel, "name", channel_id), guild_id, exc_info=True)
+            return
+        self.log.info("Feed alert for '%s' posted in #%s (guild %s)",
+                      feed_cfg.get("name"), getattr(channel, "name", channel_id), guild_id)
 
     @staticmethod
     def _entry_label(entry: dict) -> str:
@@ -232,11 +246,22 @@ class FeedCog(commands.Cog):
         label = str(entry.get("title") or entry.get("entry_link") or "an entry").strip()
         return label if len(label) <= 120 else label[:119] + "…"
 
-    def _reset_delivery_failures(self, guild_id: int, feed_cfg: dict):
-        """Clear a feed's consecutive delivery-failure streak after a success."""
+    async def _reset_delivery_failures(self, guild_id: int, feed_cfg: dict):
+        """Clear a feed's consecutive delivery-failure streak after a success.
+        Ending a streak goes to the Log and the feed alerts channel, like a
+        fetch recovery."""
         st = self.stats.get(guild_id, {}).get(feed_cfg.get("name"))
-        if st:
-            st["delivery_failures"] = 0
+        if not st or not st.get("delivery_failures"):
+            return
+        count = st["delivery_failures"]
+        st["delivery_failures"] = 0
+        self.log.info("Feed '%s' (guild %s) is posting again after %d failed deliveries",
+                      feed_cfg.get("name"), guild_id, count)
+        await feed_events.record(
+            self.bot.db, guild_id, "info", "delivery_recovered",
+            f"Posting again after {count} failed deliveries.", feed_cfg)
+        await self._notify_monitor(guild_id, feed_cfg, "✅",
+                                   f"is posting again after {count} failed deliveries.")
 
     def _feed_to_dict(self, feed) -> dict:
         """Convert Feed model to dict for compatibility"""
@@ -1060,7 +1085,7 @@ class FeedCog(commands.Cog):
                                   "none of the new entries could be posted (see the errors above)")
                         await self._record_delivery_failure(guild_id, feed_cfg, reason)
                 else:
-                    self._reset_delivery_failures(guild_id, feed_cfg)
+                    await self._reset_delivery_failures(guild_id, feed_cfg)
 
         if posts_made > 0 or updates_made > 0:
             self.log.info(f"Completed: {posts_made} new posts, {updates_made} updates")

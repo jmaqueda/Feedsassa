@@ -15,6 +15,7 @@ import discord
 from aiohttp import web
 
 from core.feeds_add import _PreviewLayout, remove_preview_webhooks
+from core.feeds_rss import DESCRIPTION_MAX_CHARS
 
 ok_count = 0
 BOT = types.SimpleNamespace(id=1)
@@ -22,7 +23,7 @@ OTHER = types.SimpleNamespace(id=2)
 
 RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
 <item><title>First entry</title><link>https://example.com/1</link>
-<description>Hello</description></item></channel></rss>"""
+<description>{desc}</description></item></channel></rss>""".format(desc="word " * 300)
 
 
 def check(cond, msg):
@@ -137,6 +138,10 @@ async def main():
               and feed_hook.sent[0][0]["avatar_url"] == "https://example.com/a.png",
               "posts under the feed's name and avatar")
         check(followups and followups[-1].startswith("✅ Preview sent"), "tells the admin it worked")
+        texts = [getattr(i, "content", "") for i in feed_hook.sent[0][0]["view"].walk_children()]
+        desc = [t for t in texts if t.startswith("word")]
+        check(desc and len(desc[0]) <= DESCRIPTION_MAX_CHARS + 5 and desc[0].endswith("[...]"),
+              "the preview cuts the description like a posted card (%d chars)" % len(desc[0] if desc else ""))
 
         first = feed_hook.sent[0][1]
         await layout.create_preview(inter)

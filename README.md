@@ -134,7 +134,7 @@ Set the variables below; everything else in `.env.example` can stay as it is
 | `WEBAPP_URL` | Optional | Shows a "Webapp" button in `/help` |
 | `WEBAPP_PORT` | Optional | Panel port on `127.0.0.1`, default 8081 (change `WEBAPP_BASE_URL` to match locally) |
 | `COMPOSE_PROFILES`, `CLOUDFLARE_TUNNEL_TOKEN` | Optional | `tunnel` plus a tunnel token publishes the panel through Cloudflare (see [DEPLOY.md](DEPLOY.md)) |
-| `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs |
+| `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs (bot and web panel) |
 
 In the Developer Portal, under **OAuth2 → Redirects**, add `<WEBAPP_BASE_URL>/auth/callback`
 (for example `http://localhost:8081/auth/callback`).

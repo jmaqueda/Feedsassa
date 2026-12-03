@@ -28,7 +28,8 @@ core/api_server.py     internal aiohttp API :8090 for the web panel
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
                        into the webapp image
 db/schema.sql          fresh-install schema (12 tables)
-db/migrations/         001 drop removed-feature tables (optional), 002 bot_events
+db/migrations/         001 drop removed-feature tables (optional), 002 bot_events,
+                       003 UNIQUE (guild_id, guid) on posted_entries
 db/repositories/       per-table query classes (feeds, feedback, events, ...)
 webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
                        Log card, legal pages (webapp/legal.py)
@@ -72,8 +73,9 @@ from the clone as root.
   `enabled = false` (`FeedCog._record_delivery_failure`). The bot deletes
   feeds itself only when it leaves a server (`on_guild_remove`).
 - **Feed alerts**: `FeedCog._notify_monitor` posts to the server's
-  `feed_monitor_channels` row when a feed starts failing, recovers or is turned
-  off; same server only, no mentions, never raises. Set in the panel's
+  `feed_monitor_channels` row when a feed can't be fetched 3 polls in a row,
+  fails its first delivery, is turned off, or fetches/posts again; same server
+  only, no mentions, never raises (any error is a warning). Set in the panel's
   Server Settings card.
 - **Webhook URLs never reach the panel** (they hold a token): the dashboard
   query doesn't select them and the forms have no webhook or bot-name field.
@@ -88,9 +90,11 @@ from the clone as root.
 - **Panel access is re-checked**: the session's server list is from login
   (7-day cookie); every server page and change asks the bot
   (`/api/bot/guild/{id}/admin/{user}`) whether the user is still an admin,
-  falling back to the session list only if the bot can't answer.
+  falling back to the session list only if the bot can't answer (unreachable,
+  or Discord's member lookup failed). The bot's "guild not found" refuses.
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
-  needs a login, allows only http(s) to public IPs and doesn't follow
+  needs a login, allows only http(s) to public IPs, connects to the address it
+  checked (`_public_addresses`; no second DNS lookup) and doesn't follow
   redirects. Template values never go into inline JavaScript (use `data-`
   attributes).
 - **Anonymous feedback stays anonymous**, in logs too: no user IDs in the
@@ -102,9 +106,9 @@ One table, written by the bot (`core/feed_events.record`) and the panel
 (`webapp.main._log_event`); each row has guild, feed (id + name), level
 (info/warning/error), kind, message, actor (id, name) and source
 (bot/discord/panel). Kinds: `fetch_failing`, `fetch_recovered`,
-`delivery_failed`, `feed_auto_disabled`, `post_failed`, `read_failed`,
-`publish_failed`, `video_failed`, `webhook_created`, `feed_added`,
-`feed_updated`, `feed_enabled`, `feed_disabled`, `feed_deleted`,
+`delivery_failed`, `delivery_recovered`, `feed_auto_disabled`, `post_failed`,
+`read_failed`, `publish_failed`, `video_failed`, `webhook_created`,
+`feed_added`, `feed_updated`, `feed_enabled`, `feed_disabled`, `feed_deleted`,
 `feedback_updated`, `feedback_replied`, `settings_updated`. Older rows may
 have `feed_auto_deleted` (before feeds were turned off instead).
 
@@ -147,7 +151,10 @@ Each feedback card lists its DM thread (`feedback_messages`): text, time and
 images. Images are served by `/guild/{id}/feedback/messages/{mid}/image` only
 for PNG, JPEG, GIF and WebP, scoped to the server, with `nosniff` and a
 sandbox CSP. A user's DM marks the feedback unread; a status change or reply
-in the panel marks the thread's incoming messages read.
+in the panel marks the thread's incoming messages read. A DM is filed under
+the feedback an admin last replied to, or the user's newest feedback if that
+is more recent (`FeedbackRepository.get_thread_for_dm`), never just the newest
+feedback from any server.
 
 ## Configuration
 
@@ -156,7 +163,9 @@ for the panel `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `WEBAPP_SECRET_KEY`,
 `WEBAPP_BASE_URL` (OAuth redirect `<WEBAPP_BASE_URL>/auth/callback`). Compose
 interpolates every service, so panel variables need placeholders even when only
 the bot runs. `LOG_LEVEL=DEBUG` turns on debug logs for the bot's own loggers
-(`tausendsassa.*`, `core.*`); discord.py and aiohttp stay at INFO.
+(`tausendsassa.*`, `core.*`) and the panel's `webapp` logger; discord.py,
+aiohttp and uvicorn stay as they are. Logs never contain tokens, cookies,
+webhook URLs or the IDs of anonymous feedback senders.
 `WEBAPP_PORT` (default 8081) is the panel's port on `127.0.0.1`;
 `COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
 container (route the hostname to `http://webapp:8081`).

@@ -90,6 +90,7 @@ services:
       - WEBAPP_SECRET_KEY=${WEBAPP_SECRET_KEY:?Secret key required}
       - WEBAPP_BASE_URL=${WEBAPP_BASE_URL:-http://localhost:8081}
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
     # Localhost only: the panel is reached through the Cloudflare Tunnel (or a
     # reverse proxy). Published ports bypass UFW, so never bind 0.0.0.0 here.
     ports:

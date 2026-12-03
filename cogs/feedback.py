@@ -124,11 +124,18 @@ class FeedbackCog(commands.Cog):
                       message.author.id, len(message.attachments))
             return
         try:
-            latest = await db.feedback.get_latest_feedback_for_user(message.author.id)
+            # The conversation the user is answering: the feedback an admin last
+            # replied to, not just their newest feedback (which can be from
+            # another server, whose admins would then read this answer).
+            latest = await db.feedback.get_thread_for_dm(message.author.id)
             if not latest:
                 log.debug("DM from user=%s not recorded: no feedback entry from this user",
                           message.author.id)
             else:
+                log.debug("DM from user=%s filed under feedback #%s of guild %s (%s)",
+                          message.author.id, latest["id"], latest["guild_id"],
+                          "the thread an admin last replied in" if latest["via"] == "reply"
+                          else "the user's newest feedback")
                 await db.feedback.add_message(
                     feedback_id=latest["id"],
                     guild_id=latest["guild_id"],

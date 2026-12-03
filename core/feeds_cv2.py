@@ -2,7 +2,7 @@
 
 Each entry -> Container(accent=feed_color) inside LayoutView:
   ## [emoji-stripped title](url)
-  description (cleaned, <=800 chars)
+  description (cleaned, <= feeds_rss.DESCRIPTION_MAX_CHARS)
   MediaGallery (if images)
   ---------
   [timestamp (disabled)] [Open (link button)]
@@ -28,7 +28,7 @@ import discord
 from zoneinfo import ZoneInfo
 
 from core.feedback_menu import FeedCardFeedbackButton
-from core.feeds_rss import _strip_html
+from core.feeds_rss import DESCRIPTION_MAX_CHARS, _strip_html
 
 log = logging.getLogger("tausendsassa.feeds_cv2")
 TZ = ZoneInfo("Europe/Berlin")
@@ -273,8 +273,9 @@ def build_entry_view(
         container.add_item(discord.ui.TextDisplay("-# " + " · ".join(byline_parts)))
     desc = _clean_description(entry_data.get("description", ""), title)
     if desc:
-        if len(desc) > 800:
-            desc = desc[:800].rsplit(" ", 1)[0] + "[...]"
+        # Posts arrive cut already; the /feeds preview passes the raw summary.
+        if len(desc) > DESCRIPTION_MAX_CHARS:
+            desc = desc[:DESCRIPTION_MAX_CHARS].rsplit(" ", 1)[0] + "[...]"
         container.add_item(discord.ui.TextDisplay(desc))
 
     # Collect images: gallery from Pi > entry data image

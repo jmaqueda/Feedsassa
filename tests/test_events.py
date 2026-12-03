@@ -65,6 +65,8 @@ class Channel:
         self.sent, self.fail = [], fail
 
     async def send(self, content=None, **kw):
+        if self.fail == "network":
+            raise asyncio.TimeoutError()
         if self.fail:
             raise discord.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
         self.sent.append((content, kw))
@@ -120,9 +122,13 @@ async def main():
     check(cfg["enabled"] is False and stub._feeds_cache == {1: [{"name": "F"}]},
           "the cached feed is marked off and stays listed (so /feeds can enable it)")
     check(stub.stats[1]["F"]["delivery_failures"] == 0, "the failure streak starts over")
-    check(len(alerts.sent) == 1 and "**F**" in alerts.sent[0][0] and "turned off" in alerts.sent[0][0]
-          and reason in alerts.sent[0][0], "the monitor channel gets one notice: %r" % alerts.sent)
-    kw = alerts.sent[0][1]
+    check(len(alerts.sent) == 2, "two alerts for the streak (the first failure, turning off): %r" % alerts.sent)
+    first, off = alerts.sent[0][0], alerts.sent[-1][0]
+    check(first.startswith("⚠️ **F**") and reason in first and "%d failed polls" % FAILURE_THRESHOLD in first,
+          "the first failed delivery is an alert, with the reason and what happens next")
+    check(off.startswith("⛔ **F**") and "turned off" in off and reason in off,
+          "turning it off is an alert, with the reason")
+    kw = alerts.sent[-1][1]
     check(kw.get("suppress_embeds") is True and kw.get("allowed_mentions") is not None
           and not kw["allowed_mentions"].everyone and not kw["allowed_mentions"].users
           and not kw["allowed_mentions"].roles, "the notice can't ping anyone or unfurl links")
@@ -138,7 +144,27 @@ async def main():
     for _ in range(FAILURE_THRESHOLD + 1):
         await FeedCog._record_delivery_failure(stub, 1, cfg, reason)
     check(cfg["enabled"] is True and "feed_auto_disabled" not in [r["kind"] for r in events.rows]
-          and not alerts.sent, "no 'turned off' entry or notice while the database still has it on")
+          and not any(c.startswith("⛔") for c, _ in alerts.sent),
+          "no 'turned off' entry or alert while the database still has it on")
+
+    print("delivering again ends the streak")
+    events = Events()
+    alerts = Channel(77, 1)
+    db = types.SimpleNamespace(events=events, feeds=Feeds([], monitor=77))
+    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get),
+                                 stats={1: {"F": {"delivery_failures": 0}}})
+    stub._notify_monitor = types.MethodType(FeedCog._notify_monitor, stub)
+    cfg = {"id": 9, "name": "F"}
+    await FeedCog._reset_delivery_failures(stub, 1, cfg)
+    check(not events.rows and not alerts.sent, "a normal successful poll records nothing")
+    stub.stats[1]["F"]["delivery_failures"] = 2
+    await FeedCog._reset_delivery_failures(stub, 1, cfg)
+    check(stub.stats[1]["F"]["delivery_failures"] == 0, "the streak is cleared")
+    check([(r["kind"], r["level"]) for r in events.rows] == [("delivery_recovered", "info")]
+          and "2 failed deliveries" in events.rows[0]["message"], "the recovery is in the Log")
+    check(len(alerts.sent) == 1 and alerts.sent[0][0].startswith("✅ **F**"), "and is an alert")
+    await FeedCog._reset_delivery_failures(stub, 1, {"name": "evicted"})
+    check(len(events.rows) == 1, "a feed without stats (evicted meanwhile) is skipped")
 
     print("monitor notices stay in the feed's own server")
     for label, monitor, chans in [
@@ -158,6 +184,9 @@ async def main():
         db = types.SimpleNamespace(feeds=Feeds([], monitor=77))
         stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: locked}.get))
         await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
+        slow = Channel(77, 1, fail="network")
+        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: slow}.get))
+        await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
         broken = types.SimpleNamespace(get_monitor_channel=None)
 
         async def boom(gid):
@@ -168,8 +197,8 @@ async def main():
         await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
     finally:
         log.removeHandler(rec)
-    check(len([r for r in rec.records if r.levelno == logging.WARNING]) == 2,
-          "a locked channel or a database error is a warning, never an exception")
+    check(len([r for r in rec.records if r.levelno == logging.WARNING]) == 3,
+          "a locked channel, a network timeout or a database error is a warning, never an exception")
     alerts = Channel(77, 1)
     db = types.SimpleNamespace(feeds=Feeds([], monitor=77))
     stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get))
@@ -423,8 +452,8 @@ async def main():
     calls = []
 
     class FeedbackRepo:
-        async def get_latest_feedback_for_user(self, uid):
-            return {"id": 12, "guild_id": 1} if uid == 7 else None
+        async def get_thread_for_dm(self, uid):
+            return {"id": 12, "guild_id": 1, "via": "reply"} if uid == 7 else None
 
         async def add_message(self, **kw):
             calls.append(("add", kw["feedback_id"], kw["direction"], kw["content"]))

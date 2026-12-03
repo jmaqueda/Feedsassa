@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_feedback_messages_thread ON feedback_messages(fee
 CREATE INDEX IF NOT EXISTS idx_feedback_messages_user ON feedback_messages(user_id, created_at);
 
 -- Per-guild events for the web panel's Log card: feed problems the bot hits
--- (fetch and delivery failures, posting errors, auto-deleted feeds,
+-- (fetch and delivery failures, posting errors, feeds turned off,
 -- recoveries) and what admins change (feeds added, edited, toggled, deleted;
 -- feedback handled), from /feeds or the panel. Pruned after 30 days. Keep in
 -- sync with db/migrations/002_bot_events.sql.

@@ -136,7 +136,8 @@ async def remove_preview_webhooks(channel, bot_user) -> int:
     Only webhooks the bot created; returns how many were removed."""
     try:
         hooks = await channel.webhooks()
-    except discord.HTTPException:  # includes Forbidden: no Manage Webhooks
+    except discord.HTTPException as exc:  # includes Forbidden: no Manage Webhooks
+        log.debug("Can't list webhooks in channel %s: %s", getattr(channel, "id", "?"), exc)
         return 0
     removed = 0
     for wh in hooks:
@@ -145,8 +146,11 @@ async def remove_preview_webhooks(channel, bot_user) -> int:
             try:
                 await wh.delete(reason="Leftover feed preview webhook")
                 removed += 1
-            except discord.HTTPException:
-                pass
+            except discord.HTTPException as exc:
+                log.debug("Couldn't delete leftover webhook %r: %s", wh.name, exc)
+    if removed:
+        log.info("Removed %d leftover preview webhook(s) in channel %s",
+                 removed, getattr(channel, "id", "?"))
     return removed
 
 
@@ -230,11 +234,13 @@ class _PreviewLayout(discord.ui.LayoutView):
                 async with session.get(self.feed_url, timeout=aiohttp.ClientTimeout(total=15),
                                        headers={"User-Agent": "Tausendsassa-Bot/1.0"}) as r:
                     if r.status != 200:
+                        log.info("Preview of '%s': feed fetch -> HTTP %s", self.feed_name, r.status)
                         await interaction.followup.send(
                             f"❌ Could not fetch feed (HTTP {r.status}). Check the name.", ephemeral=True)
                         return
                     parsed = feedparser.parse(await r.text())
         except Exception as e:
+            log.info("Preview of '%s': feed fetch failed: %r", self.feed_name, e)
             await interaction.followup.send(f"❌ Error fetching feed: {e}", ephemeral=True)
             return
 
@@ -266,6 +272,7 @@ class _PreviewLayout(discord.ui.LayoutView):
             # added, and Discord allows only 15 per channel.
             wh = await self.cog._get_or_create_webhook(channel, self.feed_name)
             if wh is None:
+                log.info("Preview of '%s' not sent: no webhook in channel %s", self.feed_name, channel.id)
                 await interaction.followup.send(
                     f"❌ The bot can't create a webhook in {channel.mention}. Give it the "
                     "**Manage Webhooks** permission there, then try the preview again.",
@@ -284,11 +291,13 @@ class _PreviewLayout(discord.ui.LayoutView):
                 wait=True,
             )
             self.preview_msg = msg
+            log.debug("Preview of '%s' sent in channel %s", self.feed_name, channel.id)
             await interaction.followup.send(
                 "✅ Preview sent! Check the channel, then click **Confirm** to save the feed.\n"
                 "-# You can adjust the avatar URL in feed settings later.",
                 ephemeral=True)
         except discord.HTTPException as e:
+            log.warning("Preview of '%s' in channel %s failed: %s", self.feed_name, channel.id, e)
             await interaction.followup.send(f"❌ Failed to send preview: {e}", ephemeral=True)
 
 

@@ -23,6 +23,9 @@ log = logging.getLogger("tausendsassa.feeds_rss")
 
 # Configuration constants
 TZ = ZoneInfo("Europe/Berlin")
+# Card and embed descriptions are cut to this many characters (at a word),
+# here for posts and in feeds_cv2 for the /feeds preview.
+DESCRIPTION_MAX_CHARS = 500
 # New entries older than this are skipped (RSS_MAX_POST_AGE_SECONDS, default 1 day).
 MAX_AGE = timedelta(seconds=config.max_post_age_seconds)
 
@@ -379,8 +382,8 @@ def _create_embed(entry, feed_cfg: Dict[str, Any], guild_id: int = None) -> Dict
 
     desc = _strip_html(desc)
 
-    if len(desc) > 500:
-        desc = desc[:500].rsplit(' ', 1)[0] + "[...]"
+    if len(desc) > DESCRIPTION_MAX_CHARS:
+        desc = desc[:DESCRIPTION_MAX_CHARS].rsplit(' ', 1)[0] + "[...]"
 
     embed["description"] = desc
     embed["_raw_description"] = raw_desc  # kept for video/GIF URL detection

@@ -416,8 +416,8 @@
         <input id="monitor-channel" name="channel_id" value="{{ monitor_channel_id or '' }}" placeholder="Channel ID"
                class="w-full mt-0.5 px-2 py-1 rounded bg-surface-2 border border-border text-sm text-white focus:outline-none focus:border-discord" />
         {% endif %}
-        <p class="text-xs text-muted mt-1">The bot posts a short notice here when a feed can't be fetched
-          3 polls in a row, fetches again, or is turned off after failed deliveries. Everything is also in the Log.</p>
+        <p class="text-xs text-muted mt-1">The bot posts a short notice here when a feed keeps failing to fetch,
+          can't post, is turned off after failed deliveries, or works again. Everything is also in the Log.</p>
       </div>
       <button type="submit"
               class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors">

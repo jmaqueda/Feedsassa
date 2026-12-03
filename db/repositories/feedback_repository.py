@@ -158,12 +158,21 @@ class FeedbackRepository(BaseRepository):
         users = {str(r["user_id"]): r["cnt"] for r in rows}
         return {"total": sum(users.values()), "users": users}
 
-    async def get_latest_feedback_for_user(self, user_id: int) -> Optional[asyncpg.Record]:
-        """Most recent feedback entry submitted by a user (any guild). Used to
-        attach incoming DM replies to the right conversation thread."""
+    async def get_thread_for_dm(self, user_id: int) -> Optional[asyncpg.Record]:
+        """The feedback a user's DM answers: the one an admin last replied to by
+        DM, or the user's newest feedback if that came later (or no admin has
+        replied). Feedback from every server counts, so this picks the most
+        recent conversation, not the most recent server. Anonymous feedback is
+        stored without the user ID and never matches. Returns id, guild_id and
+        how it was chosen ('reply' or 'feedback')."""
         return await self.fetchrow(
-            """SELECT id, guild_id FROM feedback
-               WHERE user_id = $1
-               ORDER BY created_at DESC LIMIT 1""",
+            """SELECT id, guild_id, via FROM (
+                   SELECT f.id, f.guild_id, m.created_at AS at, 'reply' AS via
+                   FROM feedback_messages m JOIN feedback f ON f.id = m.feedback_id
+                   WHERE m.user_id = $1 AND m.direction = 'out' AND f.user_id = $1
+                   UNION ALL
+                   SELECT id, guild_id, created_at, 'feedback' FROM feedback WHERE user_id = $1
+               ) t
+               ORDER BY at DESC LIMIT 1""",
             user_id,
         )
