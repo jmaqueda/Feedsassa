@@ -95,7 +95,7 @@ class FeedCog(commands.Cog):
 
         # Get all guilds the bot is in
         for guild in self.bot.guilds:
-            feeds = await self.bot.db.feeds.get_guild_feeds(guild.id)
+            feeds = await self.bot.db.feeds.get_guild_feeds(guild.id, enabled_only=False)
             if feeds:
                 self._feeds_cache[guild.id] = [self._feed_to_dict(f) for f in feeds]
                 # Initialize stats
@@ -117,7 +117,7 @@ class FeedCog(commands.Cog):
         out-of-band changes (add/delete/toggle/edit)."""
         new_cache = {}
         for guild in self.bot.guilds:
-            feeds = await self.bot.db.feeds.get_guild_feeds(guild.id)
+            feeds = await self.bot.db.feeds.get_guild_feeds(guild.id, enabled_only=False)
             if feeds:
                 new_cache[guild.id] = [self._feed_to_dict(f) for f in feeds]
 
@@ -210,7 +210,7 @@ class FeedCog(commands.Cog):
             return self._feeds_cache[guild_id]
 
         if self.bot.db:
-            feeds = await self.bot.db.feeds.get_guild_feeds(guild_id)
+            feeds = await self.bot.db.feeds.get_guild_feeds(guild_id, enabled_only=False)
             if feeds:
                 self._feeds_cache[guild_id] = [self._feed_to_dict(f) for f in feeds]
                 return self._feeds_cache[guild_id]
@@ -284,7 +284,7 @@ class FeedCog(commands.Cog):
             updated = await self.bot.db.feeds.update_feed(feed.id, **updates)
             if updated:
                 # Refresh cache
-                feeds = await self.bot.db.feeds.get_guild_feeds(guild_id)
+                feeds = await self.bot.db.feeds.get_guild_feeds(guild_id, enabled_only=False)
                 self._feeds_cache[guild_id] = [self._feed_to_dict(f) for f in feeds]
                 self.log.info(f"Updated feed '{feed_name}' for guild {guild_id}")
                 return True
