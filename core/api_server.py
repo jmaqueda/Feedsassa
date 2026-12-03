@@ -52,14 +52,19 @@ async def _user_info(bot: Any, user_id: int) -> dict[str, str | None]:
         return entry[1]
     try:
         user = bot.get_user(user_id)
+        source = "client cache"
         if user is None:
             user = await bot.fetch_user(user_id)
+            source = "REST"
         name = user.display_name or user.name
         avatar = str(user.avatar.url) if user.avatar else str(user.default_avatar.url)
         info: dict[str, str | None] = {"user_name": name, "user_avatar_url": avatar}
+        log.debug("User %s looked up via %s", user_id, source)
     except discord.NotFound:
+        log.debug("User %s not found; caching the miss", user_id)
         info = miss
-    except Exception:
+    except Exception as exc:
+        log.debug("User %s lookup failed, not cached: %r", user_id, exc)
         return miss  # transient (network, rate limit): don't cache
     _cache_set(key, info)
     return info

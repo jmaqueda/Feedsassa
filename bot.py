@@ -75,6 +75,16 @@ logging.basicConfig(
 # Main bot logger
 log = logging.getLogger("tausendsassa")
 
+# LOG_LEVEL (e.g. DEBUG) applies to the bot's own loggers: "tausendsassa.*",
+# plus "core.*" for modules that log under their module name. The root logger
+# stays at INFO so discord.py, aiohttp and asyncio don't flood the log.
+LOG_LEVEL = logging.getLevelName(config.log_level)
+if not isinstance(LOG_LEVEL, int):
+    log.warning("Unknown LOG_LEVEL %r, using INFO", config.log_level)
+    LOG_LEVEL = logging.INFO
+for _name in ("tausendsassa", "core"):
+    logging.getLogger(_name).setLevel(LOG_LEVEL)
+
 # ─── Intents & COG-Liste ────────────────────────────────────────────────────
 # Default (non-privileged) intents only: nothing left reads message content
 # in guilds or member events. DM content, which the feedback cog records, is
@@ -104,13 +114,13 @@ class Tausendsassa(commands.Bot):
         
         if logger_name not in self.cog_loggers:
             logger = logging.getLogger(logger_name)
-            logger.setLevel(logging.INFO)
-            
+            logger.setLevel(LOG_LEVEL)
+
             # Don't add handlers if they're already inherited from parent logger
             if not logger.handlers:
                 # Console handler
                 console_handler = logging.StreamHandler()
-                console_handler.setLevel(logging.INFO)
+                console_handler.setLevel(LOG_LEVEL)
                 formatter = logging.Formatter(LOG_FORMAT, DATE_FORMAT)
                 console_handler.setFormatter(formatter)
                 logger.addHandler(console_handler)
@@ -123,7 +133,7 @@ class Tausendsassa(commands.Bot):
                     backupCount=30,
                     encoding="utf-8"
                 )
-                file_handler.setLevel(logging.INFO)
+                file_handler.setLevel(LOG_LEVEL)
                 file_handler.setFormatter(formatter)
                 logger.addHandler(file_handler)
 
@@ -333,6 +343,13 @@ class Tausendsassa(commands.Bot):
     async def on_interaction(self, interaction: discord.Interaction):
         """Track all component interactions for dashboard analytics."""
         try:
+            if log.isEnabledFor(logging.DEBUG):
+                data = interaction.data or {}
+                log.debug(
+                    "Interaction %s %r guild=%s channel=%s user=%s message=%s",
+                    interaction.type.name, data.get("custom_id") or data.get("name"),
+                    interaction.guild_id, interaction.channel_id, interaction.user.id,
+                    interaction.message.id if interaction.message else None)
             status_reporter.bump_counter("bot", "interactions")
             if interaction.type == discord.InteractionType.component:
                 status_reporter.bump_counter("bot", "component_interactions")
@@ -444,7 +461,10 @@ if __name__ == "__main__":
         log.info("🚀 Starting Tausendsassa Bot...")
         bot = Tausendsassa()
         
-        bot.run(config.discord_token)
+        # log_handler=None: discord.py would otherwise add its own console
+        # handler, printing every discord.* line twice (it already reaches the
+        # root handlers above, file log included).
+        bot.run(config.discord_token, log_handler=None)
     except ValueError as e:
         log.error(f"Configuration error: {e}")
         exit(1)

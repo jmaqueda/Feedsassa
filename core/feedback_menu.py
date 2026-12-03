@@ -67,16 +67,20 @@ def build_feedback_menu(
 
     async def on_subject(interaction: discord.Interaction) -> None:
         state["subject"] = subject_select.values[0]
+        log.debug("Feedback menu: user=%s picked subject=%s", user_id, state["subject"])
         await interaction.response.defer()
 
     async def on_anon(interaction: discord.Interaction) -> None:
         state["anonymous"] = not state["anonymous"]
+        log.debug("Feedback menu: user=%s set anonymous=%s", user_id, state["anonymous"])
         anon_btn.label = f"Anonymous: {'Yes' if state['anonymous'] else 'No'}"
         anon_btn.emoji = "🕶️" if state["anonymous"] else "👤"
         await interaction.response.edit_message(view=view)
 
     async def on_submit(interaction: discord.Interaction) -> None:
         fb_cog = cog.bot.get_cog("FeedbackCog") if hasattr(cog, "bot") else cog
+        log.debug("Feedback menu: opening modal for user=%s guild=%s subject=%s anonymous=%s",
+                  user_id, guild_id, state["subject"], state["anonymous"])
         modal = fb_cog.FeedbackModal(
             fb_cog, guild_id, user_id,
             subject=state["subject"],
@@ -116,6 +120,8 @@ class FeedCardFeedbackButton(
 
     async def callback(self, interaction: discord.Interaction) -> None:
         message_id = interaction.message.id if interaction.message else None
+        log.debug("Feed card Feedback clicked: guild=%s user=%s message=%s",
+                  interaction.guild_id, interaction.user.id, message_id)
         try:
             await interaction.response.defer(ephemeral=True)
             fb_cog = interaction.client.get_cog("FeedbackCog")

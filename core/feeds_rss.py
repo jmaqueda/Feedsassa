@@ -10,6 +10,7 @@ import re
 import hashlib
 import json
 import asyncio
+import logging
 
 import feedparser
 import aiohttp
@@ -17,6 +18,8 @@ import aiohttp
 from core.feeds_thumbnails import find_thumbnail
 from core.feeds_video import find_entry_video, is_youtube_feed
 from core.config import config
+
+log = logging.getLogger("tausendsassa.feeds_rss")
 
 # Configuration constants
 TZ = ZoneInfo("Europe/Berlin")
@@ -201,9 +204,11 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
         timeout = aiohttp.ClientTimeout(total=_get_feed_timeout(url))
         async with session.get(url, headers=headers, timeout=timeout) as response:
             if response.status == 304:
+                log.debug("%s: 304 Not Modified", url)
                 return NOT_MODIFIED
 
             if response.status != 200:
+                log.debug("%s: HTTP %s, nothing parsed", url, response.status)
                 return None
 
             content = await response.read()
@@ -211,9 +216,12 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
             # Parse feed in thread pool (feedparser is sync)
             parsed = await asyncio.to_thread(feedparser.parse, content)
             if parsed.bozo:
+                log.debug("%s: unparseable feed (%d bytes): %r", url, len(content),
+                          parsed.get("bozo_exception"))
                 return None
 
             if not hasattr(parsed, 'entries') or parsed.entries is None:
+                log.debug("%s: parsed, but no entries list", url)
                 return None
 
             new_cache_data = {
@@ -224,7 +232,8 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
 
             return parsed, new_cache_data
 
-    except Exception:
+    except Exception as exc:
+        log.debug("%s: fetch failed: %r", url, exc)
         return None
 
 
@@ -243,15 +252,18 @@ async def fetch_parsed(url: str, session: aiohttp.ClientSession, db):
     if result is NOT_MODIFIED:
         cached = _last_parsed.get(url)
         if cached is not None:
+            log.debug("%s: reusing last parse (%d entries)", url, len(cached.entries))
             return cached
         # No in-memory parse to reuse (e.g. right after a restart): force a full
         # fetch so guilds still receive the current entries.
+        log.debug("%s: 304 but no parse in memory, refetching in full", url)
         result = await _fetch_feed(url, session, cache_data, force=True)
 
     if result is None or result is NOT_MODIFIED:
         return None
 
     parsed, new_cache_data = result
+    log.debug("%s: fetched, %d entries", url, len(parsed.entries))
     await db.cache.set_feed_cache(
         url,
         etag=new_cache_data.get('etag'),
@@ -278,10 +290,12 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
     # the top of the feed would push matching items out of the window unseen.
     wanted = category_filter(feed_cfg)
     entries = [e for e in parsed.entries if _entry_matches_categories(e, wanted)]
+    counts = {"new": 0, "edits": 0, "posted": 0, "old": 0, "no_id": 0}
 
     for entry in entries[:max_items]:
         guid = entry.get("id") or entry.get("link") or entry.get("url")
         if not guid:
+            counts["no_id"] += 1
             continue
         guid = _normalize_guid(guid, url)
         entry_link = entry.get("link") or entry.get("url")
@@ -302,12 +316,16 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
                     embed["entry_link"] = entry_link
                     new_embeds.append(embed)
                     await db.feeds.mark_entry_posted(guild_id, guid, content_hash=current_hash, entry_link=entry_link)
+                    counts["edits"] += 1
+                    continue
+            counts["posted"] += 1
             continue
 
         # New entry for this guild — skip anything older than MAX_AGE so a freshly
         # added feed posts only recent items, not the whole backlog.
         published = _entry_published(entry) or datetime.now(timezone.utc)
         if datetime.now(timezone.utc) - published > MAX_AGE:
+            counts["old"] += 1
             continue
 
         embed = _create_embed(entry, feed_cfg, guild_id)
@@ -318,7 +336,14 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
 
         # Mark as sent (message info is filled in after the post succeeds)
         await db.feeds.mark_entry_posted(guild_id, guid, content_hash=current_hash, entry_link=entry_link)
+        counts["new"] += 1
 
+    log.debug(
+        "%s (guild %s): %d entries, %d after category filter %s, checked %d (max_items): "
+        "%d new, %d edits, %d already posted, %d older than 24h, %d without id",
+        feed_cfg.get("name"), guild_id, len(parsed.entries), len(entries),
+        sorted(wanted) if wanted else "(none)", min(len(entries), max_items),
+        counts["new"], counts["edits"], counts["posted"], counts["old"], counts["no_id"])
     return new_embeds
 
 

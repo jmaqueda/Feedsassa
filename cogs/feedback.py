@@ -101,6 +101,7 @@ class FeedbackCog(commands.Cog):
             return
         db = getattr(self.bot, "db", None)
         if not db or not db.is_connected:
+            log.warning("DM from user=%s not recorded: database unavailable", message.author.id)
             return
         content = message.content or ""
         image: bytes | None = None
@@ -112,14 +113,22 @@ class FeedbackCog(commands.Cog):
                     if att.size and att.size <= 5 * 1024 * 1024:  # 5 MB cap
                         image = await att.read()
                         image_mime = ct
+                    else:
+                        log.debug("DM from user=%s: image %s skipped (%s bytes, over 5 MB)",
+                                  message.author.id, att.filename, att.size)
                 except Exception:
                     log.exception("Failed to download attachment from user=%s", message.author.id)
                 break
         if not content and not image:
+            log.debug("DM from user=%s ignored: no text or image (%d attachments)",
+                      message.author.id, len(message.attachments))
             return
         try:
             latest = await db.feedback.get_latest_feedback_for_user(message.author.id)
-            if latest:
+            if not latest:
+                log.debug("DM from user=%s not recorded: no feedback entry from this user",
+                          message.author.id)
+            else:
                 await db.feedback.add_message(
                     feedback_id=latest["id"],
                     guild_id=latest["guild_id"],

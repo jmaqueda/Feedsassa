@@ -514,6 +514,8 @@ class FeedCog(commands.Cog):
                         updates_made += 1
                     continue
 
+                self.log.debug("%s: guid=%s %s (embed)", name, guid,
+                               "edit" if is_update else "new post")
                 if is_update and message_info:
                     message_id, old_channel_id = message_info
                     if old_channel_id == channel.id:
@@ -593,6 +595,7 @@ class FeedCog(commands.Cog):
                 video_url = feeds_cv2.find_raw_video_url(e, entry_link)
                 is_redgifs = video_url and "redgifs.com" in video_url
                 if video_url and not is_redgifs:
+                    self.log.debug("%s: guid=%s posted as raw video URL %s", name, guid, video_url)
                     await self._post_raw_video_url(channel, feed_cfg, e, guild_id, guid, video_url, is_update, message_info)
                     posts_made += 1
                     continue
@@ -637,12 +640,17 @@ class FeedCog(commands.Cog):
                             gallery_images = [att[0]]
                             attach_files = [att]
                         else:
+                            self.log.debug("%s: guid=%s image dropped, download failed: %s",
+                                           name, guid, img_url)
                             e["image"] = {}
 
                 # Compute media resolution count for dashboard markers (an
                 # attachment shown in the gallery is one item, not two)
                 media_refs = set(gallery_images or []) | {ref for ref, _ in (attach_files or [])}
                 media_count = len(media_refs)
+                self.log.debug("%s: guid=%s %s, %d gallery images, %d attachments",
+                               name, guid, "edit" if is_update else "new post",
+                               len(gallery_images or []), len(attach_files or []))
 
                 view = feeds_cv2.build_entry_view(e, name, int(color), gallery_images=gallery_images, guild_id=int(guild_id))
 
@@ -830,6 +838,9 @@ class FeedCog(commands.Cog):
         if not url_to_consumers:
             return
 
+        started = asyncio.get_running_loop().time()
+        self.log.debug("Poll cycle: %d URLs for %d feeds", len(url_to_consumers),
+                       sum(len(c) for c in url_to_consumers.values()))
         session = await self._get_session()
         tasks_ = [self._poll_url(url, consumers, session) for url, consumers in url_to_consumers.items()]
         results = await asyncio.gather(*tasks_, return_exceptions=True)
@@ -868,6 +879,7 @@ class FeedCog(commands.Cog):
 
         if posts_made > 0 or updates_made > 0:
             self.log.info(f"Completed: {posts_made} new posts, {updates_made} updates")
+        self.log.debug("Poll cycle done in %.1fs", asyncio.get_running_loop().time() - started)
 
     async def _post_via_bot_single(self, channel, embed, feed_cfg, name) -> Optional[discord.Message]:
         """Post single embed via bot with thread button"""
