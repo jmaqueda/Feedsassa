@@ -1,9 +1,12 @@
 """Legal documents embedded as source — served at /privacy and /terms.
 
 OPERATOR: these are a draft describing what this code does, not legal advice.
-Before running a public instance, replace every "[Operator: ...]" placeholder
-(contact, hosting location, backups) and review the text for your situation.
+Before running a public instance, set LEGAL_CONTACT, LEGAL_LOCATION and
+LEGAL_BACKUPS in .env (they replace the "[Operator: ...]" placeholders; see
+.env.example) and review the text for your situation.
 """
+import html
+import os
 
 PRIVACY_POLICY = """# Privacy Policy
 
@@ -221,3 +224,30 @@ backups.
 - [Operator: contact, e.g. Discord username or email]
 - Use `/feedback` in any server where the Bot is active
 """
+
+
+# The operator's details come from .env, so they stay out of the code (and out
+# of other people's installs of it). An unset or blank value keeps the
+# placeholder on the page.
+PLACEHOLDERS = {
+    "LEGAL_CONTACT": "[Operator: contact, e.g. Discord username or email]",
+    "LEGAL_LOCATION": "[Operator: country/region]",
+    "LEGAL_BACKUPS": "[Operator: describe your backups, or state that there are none.]",
+}
+
+
+def _fill(text: str) -> str:
+    for key, placeholder in PLACEHOLDERS.items():
+        value = os.environ.get(key, "").strip()
+        if value:
+            # Markdown links in the value still work; HTML shows as text.
+            text = text.replace(placeholder, html.escape(value))
+    return text
+
+
+def privacy_policy() -> str:
+    return _fill(PRIVACY_POLICY)
+
+
+def terms_of_service() -> str:
+    return _fill(TERMS_OF_SERVICE)

@@ -79,6 +79,10 @@ Then:
   Messages, Embed Links, Attach Files, Manage Webhooks; add Manage Messages to
   publish posts in announcement channels).
 - Open `https://panel.example.com` and log in with Discord.
+- **Fill in the privacy policy and terms** before other servers use the bot:
+  add `LEGAL_CONTACT`, `LEGAL_LOCATION` and `LEGAL_BACKUPS` to
+  `~/feedsassa/.env` (examples in `.env.example`), then run
+  `sudo docker compose up -d` in `~/feedsassa`.
 
 ## 3. Day to day
 

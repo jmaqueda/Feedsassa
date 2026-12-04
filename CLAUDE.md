@@ -179,6 +179,8 @@ webhook URLs or the IDs of anonymous feedback senders.
 `WEBAPP_PORT` (default 8081) is the panel's port on `127.0.0.1`;
 `COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
 container (route the hostname to `http://webapp:8081`).
+`LEGAL_CONTACT`, `LEGAL_LOCATION` and `LEGAL_BACKUPS` replace the placeholders
+on the panel's /privacy and /terms (`webapp/legal.py`); unset, they show.
 `RSS_MAX_POST_AGE_SECONDS` (default 86400, at least 60) skips new entries older
 than that. `HTTP_TIMEOUT` (seconds) limits each feed request, except URLs
 containing bluesky, bbc or postillon, which get 90
@@ -198,7 +200,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 (placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
-`test_security.py` (server boundaries, startup checks), `test_panel_template.py`
+`test_security.py` (server boundaries, startup checks), `test_legal.py`
+(/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads
 `webapp/main.py`'s source).
 Panel routes can be exercised with Starlette's TestClient and a session cookie

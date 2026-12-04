@@ -138,6 +138,7 @@ Set the variables below; everything else in `.env.example` can stay as it is.
 | `WEBAPP_PORT` | Optional | Panel port on `127.0.0.1`, default 8081 (change `WEBAPP_BASE_URL` to match locally) |
 | `COMPOSE_PROFILES`, `CLOUDFLARE_TUNNEL_TOKEN` | Optional | `tunnel` plus a tunnel token publishes the panel through Cloudflare (see [DEPLOY.md](DEPLOY.md)) |
 | `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs (bot and web panel) |
+| `LEGAL_CONTACT`, `LEGAL_LOCATION`, `LEGAL_BACKUPS` | Public instance | Your contact, server location and backups for the panel's privacy policy and terms (examples in `.env.example`) |
 
 In the Developer Portal, under **OAuth2 → Redirects**, add `<WEBAPP_BASE_URL>/auth/callback`
 (for example `http://localhost:8081/auth/callback`).
@@ -211,4 +212,5 @@ this fork.
 
 Running a public instance? The web panel's privacy policy and terms
 (`webapp/legal.py`) are a draft with placeholders for your contact details,
-hosting location and backups. Fill them in before inviting others.
+hosting location and backups. Set `LEGAL_CONTACT`, `LEGAL_LOCATION` and
+`LEGAL_BACKUPS` in `.env` before inviting others, and review the text.

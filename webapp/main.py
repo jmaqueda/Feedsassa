@@ -952,19 +952,19 @@ def _simple_md_to_html(text: str) -> str:
 
 @app.get("/privacy", response_class=HTMLResponse)
 async def privacy_page(request: Request):
-    from webapp.legal import PRIVACY_POLICY
+    from webapp.legal import privacy_policy
     return templates.TemplateResponse(request, "privacy.html", {
         "title": "Privacy Policy",
-        "content_html": _simple_md_to_html(PRIVACY_POLICY),
+        "content_html": _simple_md_to_html(privacy_policy()),
     })
 
 
 @app.get("/terms", response_class=HTMLResponse)
 async def terms_page(request: Request):
-    from webapp.legal import TERMS_OF_SERVICE
+    from webapp.legal import terms_of_service
     return templates.TemplateResponse(request, "terms.html", {
         "title": "Terms of Service",
-        "content_html": _simple_md_to_html(TERMS_OF_SERVICE),
+        "content_html": _simple_md_to_html(terms_of_service()),
     })
 
 
