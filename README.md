@@ -68,6 +68,8 @@ and the bot's messages still use the original name.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
+  - Imgur `.gifv` links are posted as they are, not cut to `.gif`.
+  - The panel's feed URL checker always says why a check failed (it could show an empty error).
   - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
   - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS`, `AUTHORIZED_USERS`, `TEST_GUILD_ID`, `RSS_MAX_RETRIES`, `RSS_BASE_RETRY_DELAY`, `MAX_CACHE_SIZE_MB`, `MAX_MEMORY_CACHE_ITEMS`, `MAX_HTTP_CONNECTIONS` and `MAX_HTTP_CONNECTIONS_PER_HOST` (you can delete them from `.env`). `RSS_MAX_POST_AGE_SECONDS` now works.
   - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs.
