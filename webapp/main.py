@@ -814,6 +814,20 @@ async def _public_addresses(url: str) -> tuple[list[str], Optional[str]]:
     return addresses, None
 
 
+def _url_check_error(exc: Exception) -> str:
+    """What the panel shows when a feed URL check fails: the error's own text, or
+    a plain sentence when it has none (some connection failures and timeouts
+    carry no message, which left the panel showing an empty error)."""
+    text = str(exc).strip()
+    if text:
+        return text[:200]
+    if isinstance(exc, httpx.TimeoutException):
+        return "The server didn't answer in time."
+    if isinstance(exc, httpx.ConnectError):
+        return "Couldn't connect to the server."
+    return f"The check failed ({type(exc).__name__})."
+
+
 @app.post("/api/validate/feed-url")
 async def validate_feed_url(request: Request):
     """Check a feed URL for the add/edit forms: reachable, and looks like a feed.
@@ -869,7 +883,7 @@ async def validate_feed_url(request: Request):
         })
     except Exception as e:
         log.info("Feed URL check for %s failed: %r", host, e)
-        return JSONResponse({"valid": False, "error": str(e)[:200]})
+        return JSONResponse({"valid": False, "error": _url_check_error(e)})
 
 
 # ── Privacy & Terms ──────────────────────────────────────────────────────────
