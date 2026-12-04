@@ -2,10 +2,12 @@
 .venv/
 venv/
 
-# Backups
+# Backups and database dumps (they hold everything in the database)
 backups/
 .backups/
 .backup/
+*.sql.gz
+*.dump
 
 # Python cache
 __pycache__/

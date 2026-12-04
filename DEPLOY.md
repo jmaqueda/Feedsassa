@@ -129,7 +129,8 @@ another machine). Take one now with
 The cron job runs that root-owned copy rather than the script in your clone,
 so nothing your user can change runs as root; re-running the setup script
 refreshes the copy. To run without backups, use `SKIP_BACKUP_CRON=1 bash
-~/feedsassa/deploy/setup-ubuntu.sh` (on every run).
+~/feedsassa/deploy/setup-ubuntu.sh` (on every run); it removes the nightly job
+an earlier run installed and leaves the dumps already made.
 
 Restore a dump (replaces the current database):
 

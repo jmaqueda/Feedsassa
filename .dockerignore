@@ -3,9 +3,10 @@
 .gitignore
 .gitattributes
 
-# Python
-__pycache__
-*.py[cod]
+# Python ("**/" so nested folders match too; a bare name only matches
+# at the top of the build context)
+**/__pycache__
+**/*.py[cod]
 *$py.class
 *.so
 .Python
@@ -33,10 +34,18 @@ env
 *.swo
 *~
 
-# Environment and secrets
-.env
-.env.*
+# Environment and secrets. The Dockerfiles copy named folders only, so these
+# never reach an image; excluding them also keeps them out of the build
+# context.
+**/.env
+**/.env.*
 !.env.example
+cookies.txt
+**/*.pem
+**/*.key
+**/*.p12
+db/connect_to_db.sh
+.claude/
 
 # Logs (will be mounted as volume)
 logs/
@@ -46,14 +55,15 @@ logs/
 config/
 !config/.gitkeep
 
-# Cache
-data/map_cache/
-*.pyc
+# Runtime data (mounted as a volume) and caches
+data/
 .cache
 .pytest_cache
+graphify-out/
 
-# Backups
+# Backups and database dumps
 backups/
+*.sql.gz
 
 # Documentation (not needed in container)
 *.md

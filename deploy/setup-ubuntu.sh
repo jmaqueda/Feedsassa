@@ -80,7 +80,9 @@ check_disk() {
     [[ "$root_dev" == /dev/mapper/* ]] && command -v lvs >/dev/null || return 0
     read -r vg lv < <($SUDO lvs --noheadings -o vg_name,lv_name "$root_dev" 2>/dev/null) || true
     [[ -n "$vg" && -n "$lv" ]] || return 0
-    vg_free=$($SUDO vgs --noheadings --units g --nosuffix -o vg_free "$vg" 2>/dev/null | tr -dc '0-9.' | cut -d. -f1)
+    # Some locales print "828,46": treat the comma as the decimal point.
+    vg_free=$($SUDO vgs --noheadings --units g --nosuffix -o vg_free "$vg" 2>/dev/null \
+        | tr ',' '.' | tr -dc '0-9.' | cut -d. -f1)
     if (( ${vg_free:-0} >= 10 )); then
         info "${vg_free} GB of this disk isn't used by the system volume yet (Ubuntu's installer leaves it free)."
         info "To add it to /, which works while everything runs:  sudo lvextend -r -l +100%FREE /dev/$vg/$lv"
@@ -209,9 +211,11 @@ pick_port() {
     printf '%s' "$port"
 }
 
-env_value() {  # env_value <key> [default]: value from .env, else the default
-    local value
+env_value() {  # env_value <key> [default]: value from .env without surrounding quotes, else the default
+    local value dq='^"(.*)"$' sq="^'(.*)'\$"
     value=$(grep -m1 "^$1=" "$INSTALL_DIR/.env" 2>/dev/null | cut -d= -f2- || true)
+    value=${value%$'\r'}
+    if [[ "$value" =~ $dq || "$value" =~ $sq ]]; then value=${BASH_REMATCH[1]}; fi
     printf '%s' "${value:-${2:-}}"
 }
 
@@ -232,6 +236,23 @@ backup_keep_days() {  # BACKUP_KEEP_DAYS from .env, else the default
     [[ "$days" =~ ^[1-9][0-9]{0,3}$ ]] \
         || die "BACKUP_KEEP_DAYS in .env must be a number of days (1-9999), not '$days'."
     printf '%s' "$days"
+}
+
+check_legal_backups() {  # warn when the privacy policy's backup sentence no longer matches the backups
+    local text days re='([0-9]+) days'
+    text=$(env_value LEGAL_BACKUPS)
+    [[ -n "${text// /}" ]] || return 0
+    if ! backups_enabled; then
+        if [[ "$text" == *"every night"* ]]; then
+            warn "LEGAL_BACKUPS in .env (shown in the privacy policy) still describes nightly backups, but SKIP_BACKUP_CRON=1 turns them off. Update it, then run this again."
+        fi
+        return 0
+    fi
+    [[ "$text" =~ $re ]] || return 0
+    days=${BASH_REMATCH[1]}
+    if (( days != BACKUP_KEEP_DAYS )); then
+        warn "LEGAL_BACKUPS in .env (shown in the privacy policy) says ${days} days, but backups are kept ${BACKUP_KEEP_DAYS} days (BACKUP_KEEP_DAYS). Update it, then run this again."
+    fi
 }
 
 check_existing_env() {
@@ -444,9 +465,14 @@ check_stack() {  # returns non-zero if any check failed
 }
 
 install_backup_cron() {
-    if [[ "${SKIP_BACKUP_CRON:-}" == 1 ]]; then
-        info "Skipping the backup cron job (SKIP_BACKUP_CRON=1)."
-        return
+    if ! backups_enabled; then
+        info "Skipping database backups (SKIP_BACKUP_CRON=1)."
+        if [[ -e "$CRON_FILE" ]]; then
+            $SUDO rm -f "$CRON_FILE"
+            info "Removed the nightly backup job an earlier run installed ($CRON_FILE)."
+            info "Dumps already made stay in $BACKUP_DIR; delete them yourself if you don't want them."
+        fi
+        return 0
     fi
     # Cron runs as root, so it runs a root-owned copy, not the script in the
     # clone (which your user, and git pull, can change).
@@ -531,6 +557,7 @@ main() {
     rerun_if_updated "$script_before" "$@"
     write_env
     BACKUP_KEEP_DAYS=$(backup_keep_days)
+    check_legal_backups
     sync_db_password
     prepare_dirs
     install_backup_cron
