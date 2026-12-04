@@ -30,7 +30,7 @@ and the bot's messages still use the original name.
 | **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts. Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
 | **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is turned off after 3 failed deliveries in a row, and can be enabled again once it's fixed. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. |
 | **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel; the panel shows the whole conversation, and a user's answer marks the feedback unread again. |
-| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, enable/disable), handle feedback, and read the **Log**. |
+| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, crosspost, enable/disable), handle feedback, and read the **Log**. |
 | **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, feeds turned off, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
 
 ## Screenshots
@@ -65,6 +65,7 @@ and the bot's messages still use the original name.
   - Disabled feeds stay in `/feeds`, so they can be enabled again.
   - A feed has one colour in `/feeds`, the panel and its cards.
   - Feeds created in the panel post as cards.
+  - The panel shows and saves a feed's Crosspost setting (before, only `/feeds` had it).
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
