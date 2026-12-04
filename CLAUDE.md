@@ -50,7 +50,9 @@ deploy/backup.sh       pg_dump to /var/backups/feedsassa; cron runs a root-owned
 Deployment invariants: the panel binds to `127.0.0.1` only (published Docker
 ports bypass UFW); the bot image's UID is pinned to 1000 because the setup
 script chowns the mounted `logs/` and `data/` to it; cron never runs files
-from the clone as root.
+from the clone as root. Every service uses the `x-logging` anchor (json-file,
+3 × 10 MB); the setup script prunes the project's unused images (by compose
+project label) and build cache older than a week after each update.
 
 ## Key invariants
 

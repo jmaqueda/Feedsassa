@@ -1,9 +1,19 @@
+# Docker keeps what each container prints. Cap it at 3 files of 10 MB per
+# container so it can't fill the disk (the bot's own files in logs/ rotate
+# daily and are kept 30 days).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # PostgreSQL Database
   postgres:
     image: postgres:16-alpine
     container_name: tausendsassa-db
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${DB_USER:-tausendsassa}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Database password required}
@@ -27,6 +37,7 @@ services:
       dockerfile: Dockerfile
     container_name: tausendsassa-bot
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,6 +79,7 @@ services:
       dockerfile: Dockerfile.webapp
     container_name: tausendsassa-webapp
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,6 +115,7 @@ services:
     image: cloudflare/cloudflared:2026.10.7
     container_name: tausendsassa-tunnel
     restart: unless-stopped
+    logging: *logging
     profiles: ["tunnel"]
     command: tunnel --no-autoupdate run
     environment:

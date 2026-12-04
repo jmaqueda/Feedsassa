@@ -6,8 +6,8 @@
 #   bash ~/feedsassa/deploy/setup-ubuntu.sh
 #
 # It works on the clone it lives in. Run it again at any time to update: it
-# pulls the latest code, rebuilds and restarts. Your .env (secrets) is created
-# once and never overwritten.
+# pulls the latest code, rebuilds, restarts and removes the old images. Your
+# .env (secrets) is created once and never overwritten.
 #
 # Options (environment variables):
 #   BRANCH=main          branch to deploy
@@ -272,6 +272,25 @@ start_stack() {
     (cd "$INSTALL_DIR" && $SUDO docker compose up -d --build --remove-orphans)
 }
 
+clean_old_images() {
+    # Each update builds new bot and panel images. Remove this project's old ones
+    # (no container uses them) and build cache unused for a week, so updates
+    # don't fill the disk. Other projects' images are left alone.
+    local project result
+    project=$($SUDO docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' \
+        tausendsassa-bot 2>/dev/null || true)
+    if [[ -n "$project" ]]; then
+        if result=$($SUDO docker image prune -f --filter "label=com.docker.compose.project=$project" 2>&1 | tail -n 1); then
+            info "Removed old images (freed ${result##*: })."
+        else
+            warn "Couldn't remove old images: ${result}"
+        fi
+    fi
+    if ! $SUDO docker builder prune -f --filter until=168h >/dev/null 2>&1; then
+        warn "Couldn't clean the build cache (sudo docker builder prune)."
+    fi
+}
+
 wait_for() {  # wait_for <seconds> <description> <command...>
     local seconds=$1 what=$2
     shift 2
@@ -372,6 +391,7 @@ main() {
     sync_db_password
     prepare_dirs
     start_stack
+    clean_old_images
     install_backup_cron
     local failed=0
     check_stack || failed=1

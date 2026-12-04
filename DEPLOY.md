@@ -18,6 +18,11 @@ on a public port; the panel is bound to `127.0.0.1` (port 8081, or the next free
 one if something else uses it). It uses its own Docker network and container
 names, so it doesn't touch other services.
 
+**Disk use stays bounded:** Docker keeps at most 30 MB of output per container
+(3 files of 10 MB), the bot's own log files are kept 30 days, backups 14 days,
+and the database prunes old posted entries (7 days) and Log entries (30 days).
+Each update removes the previous images and build cache unused for a week.
+
 ## 1. Before you start (once)
 
 ### A domain on Cloudflare
