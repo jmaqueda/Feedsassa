@@ -204,8 +204,22 @@ def _parse_categories(value: Optional[str]) -> list[str]:
     return [c.strip() for c in (value or "").split(",") if c.strip()]
 
 
+def feed_videos_on(feed: dict) -> bool:
+    """The feed's Videos setting (YouTube players and X links below its cards):
+    embed_template["video_followups"], absent = on. Mirrors
+    core.feeds_video.followups_on, which the webapp can't import."""
+    return _template_of(feed).get("video_followups") is not False
+
+
+def _checkbox(form, field: str) -> Optional[bool]:
+    """A checkbox sent with a hidden "0" before it: True if ticked (its "1" is
+    also sent), False if not, None if the form has no such field."""
+    return ("1" in form.getlist(field)) if field in form else None
+
+
 # Register helpers as template globals
 templates.env.globals["feed_categories"] = feed_categories
+templates.env.globals["feed_videos_on"] = feed_videos_on
 templates.env.globals["feed_color_hex"] = feed_color_hex
 # Colour names the bot accepts, so the panel's swatch can preview them.
 templates.env.globals["color_names_json"] = json.dumps(
@@ -628,6 +642,8 @@ def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list
         if new["categories"] != before:
             changes.append(f"categories {', '.join(before) or 'all'} → "
                            f"{', '.join(new['categories']) or 'all'}")
+    if new.get("videos") is not None and new["videos"] != feed_videos_on(dict(old)):
+        changes.append("video follow-ups " + ("on" if new["videos"] else "off"))
     return changes
 
 
@@ -647,6 +663,8 @@ async def feed_create(
 ):
     user = await _require_guild_access(request, guild_id)
     publish = crosspost == "1"   # the checkbox; unticked sends nothing
+    # Videos: on unless the form says otherwise (a form without it gets the default).
+    videos = _checkbox(await request.form(), "video_followups") is not False
     color_value = _parse_color(color) if (color or "").strip() else DEFAULT_FEED_COLOR
     if color_value is None:
         return _back_with_notice(request, guild_id, _bad_color_text(color))
@@ -660,6 +678,8 @@ async def feed_create(
     cats = _parse_categories(categories)
     if cats:
         template["categories"] = cats
+    if not videos:
+        template["video_followups"] = False
     async with pool.acquire() as conn:
         new_id = await conn.fetchval(
             """INSERT INTO feeds
@@ -671,7 +691,9 @@ async def feed_create(
             color_value, publish, json.dumps(template),
         )
     labels = _channel_labels(channels)
-    extras = ([f"only categories: {', '.join(cats)}"] if cats else []) + (["crosspost on"] if publish else [])
+    extras = (([f"only categories: {', '.join(cats)}"] if cats else [])
+              + (["crosspost on"] if publish else [])
+              + ([] if videos else ["video follow-ups off"]))
     await _log_event(
         guild_id, "feed_added",
         f"Added the feed, posting to {labels.get(str(channel), f'channel {channel}')}: "
@@ -692,17 +714,18 @@ async def feed_update(
     color: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
-    # Only the "categories" key of embed_template changes, inside the same
-    # statement, so the rest of the template (cv2 flag, legacy embed fields)
-    # stays as the bot left it. Read from the raw form: FastAPI turns a blank
+    # In embed_template only the "categories" key changes here ("color" and
+    # "video_followups" below), so the rest of the template (cv2 flag, legacy
+    # embed fields) stays as the bot left it. Read from the raw form: FastAPI turns a blank
     # optional field into None, but blank means "clear the filter" here, while
     # a form without the field (NULL param) leaves it alone.
     form = await request.form()
     cats = _parse_categories(form["categories"]) if "categories" in form else None
     cats_json = None if cats is None else json.dumps(cats)
-    # Crosspost: a hidden "0" plus the checkbox's "1" when ticked (an unticked
-    # checkbox sends nothing). A form without the field leaves it alone.
-    publish = ("1" in form.getlist("crosspost")) if "crosspost" in form else None
+    # Checkboxes: a hidden "0" plus the box's "1" when ticked (an unticked box
+    # sends nothing). A form without the field leaves the setting alone.
+    publish = _checkbox(form, "crosspost")
+    videos = _checkbox(form, "video_followups")
     # Colour: same input as the /feeds Edit modal; blank keeps the current one.
     color_value = _parse_color(color)
     if (color or "").strip() and color_value is None:
@@ -722,7 +745,7 @@ async def feed_update(
             return _back_with_notice(request, guild_id, problem)
     new = {"name": name, "feed_url": feed_url, "channel_id": channel,
            "avatar_url": avatar_url or None, "color": color_value, "categories": cats,
-           "crosspost": publish}
+           "crosspost": publish, "videos": videos}
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute(
@@ -748,6 +771,18 @@ async def feed_update(
                            || jsonb_build_object('color', $1::int)
                        WHERE id=$2 AND guild_id=$3 AND embed_template IS NOT NULL""",
                     color_value, feed_id, guild_id,
+                )
+            if videos is not None:
+                # The Videos setting is a template key (absent = on), like the
+                # category filter; the rest of the template stays as it is.
+                await conn.execute(
+                    """UPDATE feeds SET embed_template = CASE
+                           WHEN $1::boolean THEN embed_template - 'video_followups'
+                           ELSE COALESCE(embed_template, '{}'::jsonb)
+                                || '{"video_followups": false}'::jsonb
+                       END
+                       WHERE id=$2 AND guild_id=$3""",
+                    videos, feed_id, guild_id,
                 )
     changes = _describe_feed_changes(dict(old), new, _channel_labels(channels))
     if changes:

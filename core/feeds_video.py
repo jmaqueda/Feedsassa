@@ -12,6 +12,9 @@ when the bare URL is a message's content, so:
   * entry links to an X/Twitter post           -> same, with the link rewritten
     to FxEmbed (fixupx.com) so Discord shows full images / playable video.
 
+A feed's Videos setting (/feeds button, panel checkbox) turns all of this off:
+cards only, keeping their image, and YouTube channel feeds post cards too.
+
 Where the video is found, in order:
   1. the entry link itself
   2. the entry's own text (summary/description/content:encoded, media tags)
@@ -63,6 +66,17 @@ _X_STATUS_RE = re.compile(
 
 _CR_NEWS_RE = re.compile(r"^https?://(?:www\.)?crunchyroll\.com/news/([^?#]+?)/?(?:[?#].*)?$", re.IGNORECASE)
 _CR_STORY_API = "https://cr-news-api-service.prd.crunchyrollsvc.com/v1/en-US/stories?slug="
+
+# The feed's Videos setting, stored in its embed_template like the category
+# filter. Absent means on; only an explicit false turns it off.
+FOLLOWUPS_KEY = "video_followups"
+
+
+def followups_on(template: Any) -> bool:
+    """Whether a feed posts YouTube players and X (FxEmbed) links: below its
+    cards, or alone for YouTube channel feeds. Off: cards only."""
+    return not (isinstance(template, dict) and template.get(FOLLOWUPS_KEY) is False)
+
 
 # page/article URL -> video URL (or None), filled from pages we already fetched
 _PAGE_VIDEO: "OrderedDict[str, Optional[str]]" = OrderedDict()

@@ -285,6 +285,12 @@ async def main():
                                   "title": "{title}", "footer": {"text": "A"}}}
     check(feed_events.describe_feed_changes(old, rebuilt) == [],
           "the Edit modal rebuilding the template with the same values is no change")
+    videos_off = {"embed_template": dict(old["embed_template"], video_followups=False)}
+    check(feed_events.describe_feed_changes(old, videos_off) == ["video follow-ups off"], "Videos turned off")
+    check(feed_events.describe_feed_changes(videos_off, {"embed_template": old["embed_template"]})
+          == ["video follow-ups on"], "Videos turned on again")
+    check(feed_events.describe_feed_changes(videos_off, {"embed_template": dict(videos_off["embed_template"])}) == [],
+          "Videos left off is no change")
 
     class Feed(types.SimpleNamespace):
         pass
@@ -344,6 +350,11 @@ async def main():
                                                                    "color": 0xD61921}}, actor=admin)
     check(feed.color == 0xD61921, "the Edit modal's colour also goes to the color column (CV2 cards)")
     check(events.rows[-1]["message"] == "Changed colour → #D61921.", "colour change logged once")
+    await FeedCog.update_feed(stub, 1, "ANN", {"embed_template": {"cv2": True, "categories": ["Anime"],
+                                                                   "color": 0xD61921, "video_followups": False}},
+                              actor=admin)
+    check(events.rows[-1]["message"] == "Changed video follow-ups off." and events.rows[-1]["actor_id"] == 557,
+          "Videos setting change logged with who did it: %s" % events.rows[-1]["message"])
     legacy = Feed(id=5, name="L", feed_url="u", channel_id=1, webhook_url=None, username=None, avatar_url=None,
                   color=None, max_items=3, crosspost=False, embed_template={"color": 0x123456}, enabled=True)
     check(FeedCog._feed_to_dict(stub, legacy)["color"] == 0x123456,

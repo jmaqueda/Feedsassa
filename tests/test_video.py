@@ -114,6 +114,9 @@ def unit_tests():
     check(fv.x_fix_url("https://notx.com/a/status/1") is None, "lookalike domain ignored")
     check(fv.is_youtube_feed("https://www.youtube.com/feeds/videos.xml?channel_id=UC1"), "YouTube channel feed detected")
     check(not fv.is_youtube_feed("https://www.livechart.me/feeds/headlines"), "LiveChart is not a YouTube feed")
+    check(fv.followups_on(None) and fv.followups_on({}) and fv.followups_on({"video_followups": True}),
+          "Videos setting: on unless set to false")
+    check(not fv.followups_on({"cv2": True, "video_followups": False}), "Videos setting: false turns it off")
 
 
 # ── Feeds (structure verbatim from the live feeds) ──────────────────
@@ -206,6 +209,28 @@ async def feed_tests():
     out = await rss.extract_new_embeds(feedparser.parse(YT_FEED),
                                        {"feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC1", "embed_template": tpl()}, 1, DB)
     check(out[0]["_video_url"] == W("abcdefghijk") and out[0]["_video_only"], "YouTube channel feed -> player only")
+
+    print("Videos setting off: cards only")
+    off = dict(tpl(), video_followups=False)
+    serve_pages({"https://animecorner.me/dengeki-daisy-anime-reveals-new-trailer/": ANIMECORNER})
+    e = (await rss.extract_new_embeds(feedparser.parse(ANIMECORNER_FEED),
+                                      {"feed_url": "https://animecorner.me/feed/", "embed_template": off}, 1, DB))[0]
+    check("_video_url" not in e and e["image"]["url"].startswith("https://static.animecorner.me/"),
+          "Anime Corner: card with its image, no video")
+    check("video_followups" not in e, "the setting isn't rendered into the card")
+    yt_item, x_item = await rss.extract_new_embeds(
+        feedparser.parse(LIVECHART), {"feed_url": "https://www.livechart.me/feeds/headlines", "embed_template": off}, 1, DB)
+    check("_video_url" not in yt_item and (yt_item.get("image") or {}).get("url"),
+          "LiveChart YouTube headline: card keeps its image, no player")
+    check("_video_url" not in x_item and (x_item.get("image") or {}).get("url"),
+          "LiveChart X headline: card keeps its image, no FxEmbed link")
+    serve_pages({})
+    yt = (await rss.extract_new_embeds(feedparser.parse(YT_FEED),
+                                       {"feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC1",
+                                        "embed_template": off}, 1, DB))[0]
+    check(not yt.get("_video_only") and "_video_url" not in yt and yt["title"] == "Official Trailer"
+          and "ytimg.com" in (yt.get("image") or {}).get("url", ""),
+          "YouTube channel feed: a card with the video's thumbnail instead of the player")
 
 
 # ── Posting (stub webhook) ──────────────────────────────────────────
@@ -336,6 +361,18 @@ async def post_tests():
                 raise discord.HTTPException(types.SimpleNamespace(status=500, reason="x"), "boom")
             return await super().send(**kw)
 
+    print("posting with the Videos setting off")
+    off = dict(cfg, embed_template={"cv2": True, "video_followups": False})
+    hook.calls.clear()
+    await FeedCog._post_cv2(stub, 1, off, ch, [entry(url=cr_link, entry_link=cr_link)])
+    check(kinds(hook) == ["card"], "Crunchyroll article: card only, the stories API isn't asked")
+    hook.calls.clear()
+    await FeedCog._post_cv2(stub, 1, off, ch, [entry(_video_url=W("F-Koz2-ciZI"))])
+    check(kinds(hook) == ["card"], "an entry that still carries a video: card only")
+    hook.calls.clear()
+    await FeedCog._post_embeds(stub, 1, off, ch, [entry(_video_url=W("F-Koz2-ciZI"), title="T", footer={"text": "Feed"})])
+    check(kinds(hook) == ["card"], "legacy embed feeds: embed only")
+
     hook = BadHook()
     posts, _ = await FeedCog._post_cv2(stub, 1, cfg, ch, [entry(_video_url=W("F-Koz2-ciZI"))])
     check(posts == 1 and kinds(hook) == ["card"], "video post failure doesn't undo the card")
@@ -344,10 +381,98 @@ async def post_tests():
     await runner.cleanup()
 
 
+# ── /feeds: Videos button, Edit modal ──────────────────────────────
+class Resp:
+    def __init__(self):
+        self.view = self.refused = None
+
+    async def edit_message(self, view=None, **kw):
+        self.view = view
+
+    async def send_message(self, text, **kw):
+        self.refused = text
+
+
+class Followup:
+    def __init__(self):
+        self.views = []
+
+    async def send(self, view=None, **kw):
+        self.views.append(view)
+
+
+def interaction(admin=True):
+    return types.SimpleNamespace(
+        user=types.SimpleNamespace(id=7, display_name="Admin",
+                                   guild_permissions=types.SimpleNamespace(administrator=admin)),
+        guild=types.SimpleNamespace(id=1, get_channel=lambda cid: None),
+        response=Resp(), followup=Followup())
+
+
+class DashCog:
+    def __init__(self, feed):
+        self.feed, self.updates, self.stats = feed, [], {}
+
+    async def update_feed(self, guild_id, name, updates, actor=None):
+        self.updates.append(updates)
+        self.feed = {**self.feed, **updates}
+        return True
+
+    async def get_guild_feeds(self, guild_id):
+        return [self.feed]
+
+
+def texts(view):
+    return " ".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
+
+
+def buttons(view):
+    return [i.label for i in view.walk_children() if isinstance(i, discord.ui.Button)]
+
+
+async def dashboard_tests():
+    print("/feeds Videos button")
+    from core import feeds_dashboard as fd
+    feed = {"name": "LC", "feed_url": "https://www.livechart.me/feeds/headlines", "channel_id": 5,
+            "color": 0x3498DB, "crosspost": False, "embed_template": {"cv2": True, "categories": ["Anime"]}}
+    view = fd.FeedDetailLayout(None, None, feed)
+    check("Videos: on" in texts(view) and "🎬 Turn videos off" in buttons(view), "detail view: on, button turns it off")
+    view.to_components()  # raises if layout limits are violated
+
+    cog = DashCog(feed)
+    it = interaction()
+    await fd._VideosButton(cog, feed).callback(it)
+    check(cog.updates[-1] == {"embed_template": {"cv2": True, "categories": ["Anime"], "video_followups": False}},
+          "turned off, the rest of the template kept: %s" % cog.updates[-1])
+    check(feed["embed_template"] == {"cv2": True, "categories": ["Anime"]}, "the cached feed isn't changed in place")
+    check("Videos: off" in texts(it.response.view) and "🎬 Turn videos on" in buttons(it.response.view),
+          "detail view updated: off, button turns it on")
+    check("cards only" in texts(it.followup.views[-1]), "notice says what off means")
+
+    it = interaction()
+    await fd._VideosButton(cog, cog.feed).callback(it)
+    check(cog.updates[-1] == {"embed_template": {"cv2": True, "categories": ["Anime"]}}, "turned on again: key removed")
+    check("below its cards again" in texts(it.followup.views[-1]), "notice says it's on again")
+
+    n = len(cog.updates)
+    it = interaction(admin=False)
+    await fd._VideosButton(cog, cog.feed).callback(it)
+    check(len(cog.updates) == n and "administrator" in (it.response.refused or ""), "only admins can change it")
+
+    print("/feeds Edit modal keeps the setting")
+    off = dict(feed, embed_template={"cv2": True, "categories": ["Anime"], "video_followups": False, "color": 0x3498DB})
+    cog = DashCog(off)
+    await fd._EditModal(cog, off).on_submit(interaction())
+    tpl_saved = cog.updates[-1]["embed_template"]
+    check(tpl_saved.get("video_followups") is False and tpl_saved.get("categories") == ["Anime"]
+          and tpl_saved.get("cv2") is True, "rebuilt template keeps cv2, categories and Videos off: %s" % tpl_saved)
+
+
 async def main():
     unit_tests()
     await feed_tests()
     await post_tests()
+    await dashboard_tests()
     print(f"\nALL PASSED ({n} checks)")
 
 

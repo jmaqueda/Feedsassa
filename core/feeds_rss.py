@@ -16,7 +16,7 @@ import feedparser
 import aiohttp
 
 from core.feeds_thumbnails import find_thumbnail
-from core.feeds_video import find_entry_video, is_youtube_feed
+from core.feeds_video import FOLLOWUPS_KEY, find_entry_video, followups_on, is_youtube_feed
 from core.config import config
 
 log = logging.getLogger("tausendsassa.feeds_rss")
@@ -137,7 +137,7 @@ def _strip_html(text: str) -> str:
 
 # Keys in embed_template that configure the feed rather than describe the post.
 # They are skipped when the template is rendered into an embed.
-_TEMPLATE_CONTROL_KEYS = {"categories"}
+_TEMPLATE_CONTROL_KEYS = {"categories", FOLLOWUPS_KEY}
 
 
 def category_filter(feed_cfg: Dict[str, Any]) -> set[str]:
@@ -392,9 +392,10 @@ def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
     if not img.get("url") and thumb:
         embed["image"] = {"url": thumb}
 
-    # YouTube: posted as its own message so Discord shows a playable player
+    # YouTube/X: posted as its own message so Discord shows a playable player
     # (find_thumbnail above already fetched the article page, filling the cache).
-    video_url, link_is_video = find_entry_video(entry)
+    # With the feed's Videos setting off: none, and the card keeps its image.
+    video_url, link_is_video = find_entry_video(entry) if followups_on(tpl) else (None, False)
     if video_url:
         embed["_video_url"] = video_url
         if link_is_video:

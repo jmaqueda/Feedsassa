@@ -14,6 +14,8 @@ from typing import Any, Callable, List, Optional
 
 import asyncpg
 
+from core.feeds_video import followups_on
+
 log = logging.getLogger("tausendsassa.feed_events")
 
 _MAX_MESSAGE = 500
@@ -98,6 +100,8 @@ def describe_feed_changes(old: dict, updates: dict,
         if categories_of(old_tpl) != categories_of(new_tpl):
             changes.append(f"categories {', '.join(categories_of(old_tpl)) or 'all'} → "
                            f"{', '.join(categories_of(new_tpl)) or 'all'}")
+        if followups_on(old_tpl) != followups_on(new_tpl):
+            changes.append("video follow-ups " + ("on" if followups_on(new_tpl) else "off"))
     # Colour: the feed's effective colour (color column, else the template's).
     old_color = old.get("color")
     if old_color is None and isinstance(old.get("embed_template"), dict):

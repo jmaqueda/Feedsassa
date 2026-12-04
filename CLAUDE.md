@@ -68,8 +68,14 @@ project label) and build cache older than a week after each update.
   panel writes the column and the template's colour key.
 - **Category filter**: `embed_template.categories` (list, or comma string),
   case-insensitive, applied before `max_items`. Rebuilding a template (Edit
-  modal) must keep `cv2` and `categories`; the panel changes only the
-  `categories` key in SQL.
+  modal) must keep `cv2`, `categories` and `video_followups`; the panel changes
+  only the `categories`, `color` and `video_followups` keys in SQL.
+- **Videos setting**: `embed_template.video_followups`, absent = on, only
+  `false` turns it off (`feeds_video.followups_on`; the panel's copy is
+  `webapp.main.feed_videos_on`). Off: no YouTube or X follow-up, the card keeps
+  its image, and YouTube channel feeds post cards instead of the player. GIF
+  hosts (Imgur, Giphy, Tenor) are not affected. Set with the `/feeds` Videos
+  button or the panel checkbox; Log wording "video follow-ups on/off".
 - **Disabled feeds stay cached**: the cog loads feeds with
   `get_guild_feeds(..., enabled_only=False)`; the poll loop skips disabled
   feeds itself. (The repository's default is enabled-only.)
@@ -153,9 +159,10 @@ to the bot user if webhooks are denied.
   in favour of the feed's own `media:thumbnail` (e.g. Crunchyroll News).
 - **YouTube**: a bare-URL follow-up after the card (new posts only); found via
   the entry, embedded players on the article page, or the Crunchyroll stories
-  API. YouTube channel feeds post the player alone.
+  API. YouTube channel feeds post the player alone. None of this with the
+  feed's Videos setting off (see Key invariants).
 - **X/Twitter**: links to x.com/twitter.com status get a FxEmbed follow-up
-  (`feeds_video.X_FIX_DOMAIN`).
+  (`feeds_video.X_FIX_DOMAIN`), unless the Videos setting is off.
 - **RedGifs**: a normal card (other GIF hosts such as Imgur, Giphy and Tenor
   post the bare URL for Discord's own player).
 
@@ -201,7 +208,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 ```
 
 `test_ann.py` (category filter, ANN images, /feeds modals), `test_cr.py`
-(placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting),
+(placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting, the
+Videos setting and its /feeds button),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
 `test_security.py` (server boundaries, startup checks), `test_legal.py`

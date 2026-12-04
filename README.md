@@ -27,10 +27,10 @@ and the bot's messages still use the original name.
 
 | | |
 |---|---|
-| **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts. Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
+| **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts (each feed's Videos setting can turn it off). Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
 | **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is turned off after 3 failed deliveries in a row, and can be enabled again once it's fixed. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. |
 | **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel; the panel shows the whole conversation, and a user's answer marks the feedback unread again. |
-| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, crosspost, enable/disable), handle feedback, and read the **Log**. |
+| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, crosspost, videos, enable/disable), handle feedback, and read the **Log**. |
 | **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, feeds turned off, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
 
 ## Screenshots
@@ -50,7 +50,7 @@ and the bot's messages still use the original name.
 
 | Command | Who | What |
 |---|---|---|
-| `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, channel, enable/disable, remove |
+| `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, videos, channel, enable/disable, remove |
 | `/feedback` | Everyone | Send feedback to the server admins and the bot owner |
 | `/help` | Everyone | Command list, with links to the source and the web panel |
 
@@ -58,7 +58,7 @@ and the bot's messages still use the original name.
 
 - **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
-- **Added:** the web panel Log, a category filter field in the panel, feed alerts in a channel you pick, the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
+- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
   - Feed card Feedback buttons work after a restart.
   - Feeds that fail with HTTP errors count as failing.

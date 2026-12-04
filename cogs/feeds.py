@@ -928,6 +928,8 @@ class FeedCog(commands.Cog):
         are logged only — the card itself is already posted and recorded.
         """
         name = feed_cfg.get("name")
+        if not feeds_video.followups_on(feed_cfg.get("embed_template")):
+            return  # the feed's Videos setting is off: cards only
         try:
             video_url = entry.get("_video_url")
             if not video_url and entry_link:

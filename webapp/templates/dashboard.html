@@ -65,6 +65,9 @@
             {% if feed.crosspost %}
             <p class="text-xs text-muted truncate">📢 Crosspost on</p>
             {% endif %}
+            {% if not feed_videos_on(feed) %}
+            <p class="text-xs text-muted truncate">🎬 Videos off</p>
+            {% endif %}
           </div>
           <div class="flex items-center gap-2 ml-3 flex-shrink-0">
             {% if feed.failure_count and feed.failure_count > 0 %}
@@ -146,6 +149,16 @@
                 Crosspost
               </label>
               <p class="text-xs text-muted mt-0.5">Publish each post to the servers that follow this channel. Announcement channels only; the bot needs Manage Messages there.</p>
+            </div>
+            <div>
+              {# Same setting as the Videos button in /feeds. #}
+              <input type="hidden" name="video_followups" value="0" />
+              <label class="inline-flex items-center gap-2 text-sm text-white cursor-pointer">
+                <input type="checkbox" name="video_followups" value="1" {% if feed_videos_on(feed) %}checked{% endif %}
+                       class="h-4 w-4 accent-discord cursor-pointer" />
+                Videos
+              </label>
+              <p class="text-xs text-muted mt-0.5">Post an entry's YouTube video or X post right below its card, where Discord shows its player. Off: cards only; YouTube channel feeds then post cards too.</p>
             </div>
             <div class="flex gap-2">
               <button type="submit"
@@ -241,6 +254,15 @@
               Crosspost
             </label>
             <p class="text-xs text-muted mt-0.5">Publish each post to the servers that follow this channel. Announcement channels only; the bot needs Manage Messages there.</p>
+          </div>
+          <div>
+            <input type="hidden" name="video_followups" value="0" />
+            <label class="inline-flex items-center gap-2 text-sm text-white cursor-pointer">
+              <input type="checkbox" name="video_followups" value="1" checked
+                     class="h-4 w-4 accent-discord cursor-pointer" />
+              Videos
+            </label>
+            <p class="text-xs text-muted mt-0.5">Post an entry's YouTube video or X post right below its card, where Discord shows its player. Off: cards only; YouTube channel feeds then post cards too.</p>
           </div>
           <button type="submit"
                   class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors">

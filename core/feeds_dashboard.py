@@ -11,6 +11,8 @@ management UI is CV2.
 import discord
 from typing import List, Optional
 
+from core.feeds_video import FOLLOWUPS_KEY, followups_on
+
 BLURPLE = 0x5865F2
 GREEN = 0x57F287
 RED = 0xED4245
@@ -159,7 +161,8 @@ class FeedDetailLayout(discord.ui.LayoutView):
             f"## 📰 {feed['name']}",
             f"-# {kind} · {_channel_name(guild, feed.get('channel_id'))} · {'✅ enabled' if enabled else '⏸ disabled'}",
             f"-# URL: {feed['feed_url']}",
-            f"-# Color: #{color:06X} · Crosspost: {'on' if feed.get('crosspost') else 'off'}",
+            f"-# Color: #{color:06X} · Crosspost: {'on' if feed.get('crosspost') else 'off'}"
+            f" · Videos: {'on' if followups_on(feed.get('embed_template')) else 'off'}",
             f"-# Categories: {', '.join(cats) if cats else 'all'}",
         ]
         container.add_item(discord.ui.TextDisplay("\n".join(lines)))
@@ -172,6 +175,7 @@ class FeedDetailLayout(discord.ui.LayoutView):
         container.add_item(row)
         row2 = discord.ui.ActionRow()
         row2.add_item(_CategoriesButton(cog, feed))
+        row2.add_item(_VideosButton(cog, feed))
         container.add_item(row2)
         self.add_item(container)
 
@@ -235,6 +239,40 @@ class _CategoriesButton(discord.ui.Button):
 
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.send_modal(_CategoriesModal(self.cog, self.feed))
+
+
+class _VideosButton(discord.ui.Button):
+    """The feed's Videos setting: YouTube players and X (FxEmbed) links below
+    its cards (core.feeds_video.followups_on). Kept in embed_template."""
+
+    def __init__(self, cog, feed: dict):
+        on = followups_on(feed.get("embed_template"))
+        super().__init__(label="🎬 Turn videos off" if on else "🎬 Turn videos on",
+                         style=discord.ButtonStyle.secondary)
+        self.cog = cog
+        self.feed = feed
+
+    async def callback(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
+            return
+        turn_on = not followups_on(self.feed.get("embed_template"))
+        tpl = dict(self.feed.get("embed_template") or {})
+        if turn_on:
+            tpl.pop(FOLLOWUPS_KEY, None)
+        else:
+            tpl[FOLLOWUPS_KEY] = False
+        ok = await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"embed_template": tpl},
+                                         actor=interaction.user)
+        feeds = await self.cog.get_guild_feeds(interaction.guild.id)
+        feed = next((f for f in feeds if f["name"] == self.feed["name"]), self.feed)
+        await interaction.response.edit_message(view=FeedDetailLayout(self.cog, interaction.guild, feed))
+        name = self.feed["name"]
+        msg = (f"✅ **`{name}` posts YouTube videos and X posts below its cards again**" if turn_on
+               else f"✅ **`{name}` now posts cards only**, without YouTube videos or X posts below them")
+        await interaction.followup.send(
+            view=notice_view(msg if ok else "❌ **Update failed**", GREEN if ok else RED),
+            ephemeral=True)
 
 
 class _ToggleButton(discord.ui.Button):
@@ -404,9 +442,9 @@ class _EditModal(discord.ui.Modal):
 
         tpl = _build_embed_template(self.name_field.value, _normalize_feed_url(self.url_field.value), color_hex)
         # Rebuilding the template must not drop settings stored alongside it
-        # (CV2 posting flag, category filter).
+        # (CV2 posting flag, category filter, Videos setting).
         old_tpl = self.feed.get("embed_template") or {}
-        for key in ("cv2", "categories"):
+        for key in ("cv2", "categories", FOLLOWUPS_KEY):
             if key in old_tpl:
                 tpl[key] = old_tpl[key]
 
