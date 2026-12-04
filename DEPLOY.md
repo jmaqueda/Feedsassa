@@ -19,8 +19,9 @@ one if something else uses it). It uses its own Docker network and container
 names, so it doesn't touch other services.
 
 **Disk use stays bounded:** Docker keeps at most 30 MB of output per container
-(3 files of 10 MB), the bot's own log files are kept 30 days, backups 14 days,
-and the database prunes old posted entries (7 days) and Log entries (30 days).
+(3 files of 10 MB), the bot's own log files are kept 30 days, backups 14 days
+(`BACKUP_KEEP_DAYS`), and the database prunes old posted entries (7 days) and
+Log entries (30 days).
 Each update removes the previous images and build cache unused for a week.
 
 ## 1. Before you start (once)
@@ -61,18 +62,24 @@ bash ~/feedsassa/deploy/setup-ubuntu.sh
 
 Run it in an interactive SSH session (it asks questions on the first run). The
 script works on the clone it lives in, so keep that folder. It:
-1. installs Docker Engine and Compose from Docker's apt repository if they're
+1. checks the server: free memory and disk, and points out disk space the
+   system volume doesn't use yet (Ubuntu's installer often leaves most of an
+   LVM disk unused) with the command to add it;
+2. installs Docker Engine and Compose from Docker's apt repository if they're
    missing; an existing Docker install is reused (Compose is added if needed,
-   also for Ubuntu's own `docker.io`);
-2. asks for the bot token, application ID, client secret, your Discord user ID,
-   the panel hostname and the tunnel token (secrets are typed hidden), and
-   writes them to `~/feedsassa/.env` (mode 600), generating the database
-   password and session key;
-3. builds and starts the containers;
+   also for Ubuntu's own `docker.io`). Either way Docker is set to start at
+   boot, so the bot comes back after a reboot;
+3. asks for the bot token, application ID, client secret, your Discord user ID,
+   the panel hostname and the tunnel token (secrets are typed hidden), then,
+   optionally, a contact and the server's country for the privacy policy and
+   terms. It writes them to `~/feedsassa/.env` (mode 600), generating the
+   database password and session key and describing the backups below in the
+   privacy policy;
 4. installs a nightly database backup: a root-owned copy of `deploy/backup.sh`
    at `/usr/local/sbin/feedsassa-backup`, run from `/etc/cron.d/feedsassa-backup`;
-5. checks that the panel answers, the bot logged in and the tunnel connected,
-   and prints the remaining steps.
+5. builds and starts the containers;
+6. checks that the panel answers, the bot logged in, the tunnel connected and
+   a backup works, and prints the remaining steps.
 
 Already publishing the panel another way? Create `.env` yourself without
 `COMPOSE_PROFILES=tunnel`; the script then skips the tunnel.
@@ -84,16 +91,16 @@ Then:
   Messages, Embed Links, Attach Files, Manage Webhooks; add Manage Messages to
   publish posts in announcement channels).
 - Open `https://panel.example.com` and log in with Discord.
-- **Fill in the privacy policy and terms** before other servers use the bot:
-  add `LEGAL_CONTACT`, `LEGAL_LOCATION` and `LEGAL_BACKUPS` to
-  `~/feedsassa/.env` (examples in `.env.example`), then run
-  `sudo docker compose up -d` in `~/feedsassa`.
+- **Skipped the privacy questions?** Fill them in before other servers use the
+  bot: set `LEGAL_CONTACT` and `LEGAL_LOCATION` in `~/feedsassa/.env`
+  (examples in `.env.example`), then run `sudo docker compose up -d` in
+  `~/feedsassa`. Each update reminds you while one is empty.
 
 ## 3. Day to day
 
 | Task | Command |
 |---|---|
-| Update to the latest code | `bash ~/feedsassa/deploy/setup-ubuntu.sh` |
+| Update to the latest code (backs up the database first) | `bash ~/feedsassa/deploy/setup-ubuntu.sh` |
 | Back up now | `sudo FEEDSASSA_DIR="$HOME/feedsassa" /usr/local/sbin/feedsassa-backup` |
 | Status | `cd ~/feedsassa && sudo docker compose ps` |
 | Bot log | `sudo docker logs -f tausendsassa-bot` |
@@ -109,15 +116,20 @@ updating its password to the newly generated one.
 
 ## 4. Backups and restore
 
-Nightly dumps go to `/var/backups/feedsassa` (root-only, 14 days kept, log in
-`/var/log/feedsassa-backup.log`). They contain everything in the database,
-including cached webhook tokens, so keep copies off the server somewhere
-private as well (for example a nightly `rsync` or `rclone` from another
-machine). Take one now with
+Dumps go to `/var/backups/feedsassa` (root-only, log in
+`/var/log/feedsassa-backup.log`): one every night at 04:17 server time, and one
+each time the setup script updates, before the containers are replaced (if an
+update goes wrong, restore that one). They're kept 14 days; to change that,
+set `BACKUP_KEEP_DAYS` in `.env` and run the setup script again (and update
+`LEGAL_BACKUPS`, which the privacy policy shows). They contain everything in
+the database, including cached webhook tokens, so keep copies off the server
+somewhere private as well (for example a nightly `rsync` or `rclone` from
+another machine). Take one now with
 `sudo FEEDSASSA_DIR="$HOME/feedsassa" /usr/local/sbin/feedsassa-backup`.
 The cron job runs that root-owned copy rather than the script in your clone,
 so nothing your user can change runs as root; re-running the setup script
-refreshes the copy.
+refreshes the copy. To run without backups, use `SKIP_BACKUP_CRON=1 bash
+~/feedsassa/deploy/setup-ubuntu.sh` (on every run).
 
 Restore a dump (replaces the current database):
 

@@ -42,7 +42,9 @@ webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
                        Log card, legal pages (webapp/legal.py)
 tests/                 standalone scripts: python tests/test_x.py <repo>
 deploy/setup-ubuntu.sh install/update on Ubuntu with a Cloudflare Tunnel
-                       (DEPLOY.md); safe to re-run, never overwrites .env
+                       (DEPLOY.md); safe to re-run, never overwrites .env;
+                       backs up before updating, re-runs itself when the
+                       pull changed it; tests source it (main is guarded)
 deploy/backup.sh       pg_dump to /var/backups/feedsassa; cron runs a root-owned
                        copy at /usr/local/sbin/feedsassa-backup
 ```

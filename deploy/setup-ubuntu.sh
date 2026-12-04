@@ -6,12 +6,13 @@
 #   bash ~/feedsassa/deploy/setup-ubuntu.sh
 #
 # It works on the clone it lives in. Run it again at any time to update: it
-# pulls the latest code, rebuilds, restarts and removes the old images. Your
-# .env (secrets) is created once and never overwritten.
+# pulls the latest code, backs up the database, rebuilds, restarts and removes
+# the old images. Your .env (secrets) is created once and never overwritten.
 #
 # Options (environment variables):
 #   BRANCH=main          branch to deploy
-#   SKIP_BACKUP_CRON=1   don't install the nightly database backup
+#   SKIP_BACKUP_CRON=1   no database backups (neither nightly nor before updates)
+# How many days of backups to keep is BACKUP_KEEP_DAYS in .env (default 14).
 #
 # Needs: Ubuntu 22.04+ (x86-64 or ARM64), a user with sudo, an interactive
 # terminal on the first run (for the questions). Installs Docker Engine and
@@ -25,8 +26,9 @@ DB_CONTAINER="${DB_CONTAINER:-tausendsassa-db}"
 DB_VOLUME=tausendsassa-postgres-data
 BACKUP_BIN=/usr/local/sbin/feedsassa-backup
 BACKUP_DIR=/var/backups/feedsassa
-BACKUP_KEEP_DAYS=14
+BACKUP_KEEP_DAYS=14               # default; main() reads BACKUP_KEEP_DAYS from .env
 CRON_FILE=/etc/cron.d/feedsassa-backup
+PRE_UPDATE_BACKUP=0               # set to 1 once a backup ran before this update
 
 log()  { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
@@ -60,6 +62,28 @@ check_system() {
     mem_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
     if (( mem_mb > 0 && mem_mb < 700 )); then
         warn "Only ${mem_mb} MB RAM available. Feedsassa needs roughly 600-800 MB next to your other services."
+    fi
+    check_disk
+}
+
+check_disk() {
+    local path=/ free_gb root_dev vg="" lv="" vg_free
+    [[ -d /var/lib/docker ]] && path=/var/lib/docker
+    free_gb=$(df -BG --output=avail "$path" 2>/dev/null | tail -n 1 | tr -dc '0-9')
+    if [[ -n "$free_gb" ]] && (( free_gb < 5 )); then
+        warn "Only ${free_gb} GB free for Docker ($path). The images need about 2 GB, plus room for logs and backups."
+    fi
+    # Ubuntu's installer often gives the system volume only part of an LVM disk
+    # (e.g. 100 GB) and leaves the rest unused. Changing disks is the
+    # operator's call, so this only points it out.
+    root_dev=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+    [[ "$root_dev" == /dev/mapper/* ]] && command -v lvs >/dev/null || return 0
+    read -r vg lv < <($SUDO lvs --noheadings -o vg_name,lv_name "$root_dev" 2>/dev/null) || true
+    [[ -n "$vg" && -n "$lv" ]] || return 0
+    vg_free=$($SUDO vgs --noheadings --units g --nosuffix -o vg_free "$vg" 2>/dev/null | tr -dc '0-9.' | cut -d. -f1)
+    if (( ${vg_free:-0} >= 10 )); then
+        info "${vg_free} GB of this disk isn't used by the system volume yet (Ubuntu's installer leaves it free)."
+        info "To add it to /, which works while everything runs:  sudo lvextend -r -l +100%FREE /dev/$vg/$lv"
     fi
 }
 
@@ -106,6 +130,19 @@ install_docker() {
     $SUDO systemctl enable --now docker
 }
 
+ensure_docker_at_boot() {
+    # The containers come back after a reboot only if Docker itself starts at
+    # boot (an existing install may only be socket-activated, or disabled).
+    command -v systemctl >/dev/null || return 0
+    [[ -n "$(systemctl list-unit-files --no-legend docker.service 2>/dev/null)" ]] || return 0
+    [[ "$(systemctl is-enabled docker.service 2>/dev/null)" == enabled ]] && return 0
+    if $SUDO systemctl enable --now docker.service >/dev/null 2>&1; then
+        info "Docker now starts at boot, so the bot comes back after a reboot."
+    else
+        warn "Couldn't make Docker start at boot (sudo systemctl enable docker). After a reboot, start it yourself."
+    fi
+}
+
 # ── Code ────────────────────────────────────────────────────────────────────
 
 update_code() {
@@ -116,6 +153,21 @@ update_code() {
     git -C "$INSTALL_DIR" merge --ff-only --quiet "origin/$BRANCH" \
         || die "Local changes in $INSTALL_DIR conflict with origin/$BRANCH. Resolve them, then run this again."
     info "At commit $(git -C "$INSTALL_DIR" log -1 --format='%h %s')"
+}
+
+script_version() {  # the committed version (git blob) of this script
+    git -C "$INSTALL_DIR" rev-parse HEAD:deploy/setup-ubuntu.sh 2>/dev/null || true
+}
+
+rerun_if_updated() {  # rerun_if_updated <version before update_code> <args...>
+    # Bash already read this run's functions, so after the pull brought a new
+    # version of this script, run that one; its new steps apply right away.
+    local before=$1
+    shift
+    [[ -n "$before" && "$(script_version)" != "$before" && -z "${FEEDSASSA_SETUP_RERUN:-}" ]] || return 0
+    info "This script was updated; running the new version."
+    export FEEDSASSA_SETUP_RERUN=1
+    exec bash "$INSTALL_DIR/deploy/setup-ubuntu.sh" "$@"
 }
 
 # ── Configuration (.env) ────────────────────────────────────────────────────
@@ -165,6 +217,23 @@ env_value() {  # env_value <key> [default]: value from .env, else the default
 
 tunnel_enabled() { [[ ",$(env_value COMPOSE_PROFILES)," == *",tunnel,"* ]]; }
 
+env_filled() {  # env_filled <key>: set in .env to something other than blanks or empty quotes
+    local value
+    value=$(env_value "$1")
+    value=${value//[\"\' ]/}
+    [[ -n "$value" ]]
+}
+
+backups_enabled() { [[ "${SKIP_BACKUP_CRON:-}" != 1 ]]; }
+
+backup_keep_days() {  # BACKUP_KEEP_DAYS from .env, else the default
+    local days
+    days=$(env_value BACKUP_KEEP_DAYS "$BACKUP_KEEP_DAYS")
+    [[ "$days" =~ ^[1-9][0-9]{0,3}$ ]] \
+        || die "BACKUP_KEEP_DAYS in .env must be a number of days (1-9999), not '$days'."
+    printf '%s' "$days"
+}
+
 check_existing_env() {
     info "Keeping the existing .env."
     local missing=() key
@@ -177,6 +246,14 @@ check_existing_env() {
     fi
     (( ${#missing[@]} == 0 )) || die ".env is missing: ${missing[*]}. Add them (see .env.example), then run this again."
     tunnel_enabled || warn "The Cloudflare Tunnel isn't enabled in .env (COMPOSE_PROFILES=tunnel): the panel is only reachable on 127.0.0.1:$(env_value WEBAPP_PORT 8081)."
+    local legal=()
+    for key in LEGAL_CONTACT LEGAL_LOCATION LEGAL_BACKUPS; do
+        env_filled "$key" || legal+=("$key")
+    done
+    if (( ${#legal[@]} )); then
+        info "The privacy policy and terms still show placeholders. Set ${legal[*]} in .env"
+        info "(examples in .env.example), then run this again."
+    fi
 }
 
 write_env() {  # sets NEW_ENV=1 when it creates .env
@@ -191,6 +268,7 @@ write_env() {  # sets NEW_ENV=1 when it creates .env
     info "Use a separate Discord application for the public bot, not your test bot."
     info "Developer Portal: https://discord.com/developers/applications"
     local discord_token owner_id client_id client_secret hostname tunnel_token port
+    local legal_contact legal_location legal_backups=""
     discord_token=$(ask -s "Bot token (Bot page)" '^[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{20,}$' \
         "That doesn't look like a bot token (three parts separated by dots).")
     client_id=$(ask "Application ID (General Information page)" '^[0-9]{17,20}$' "Expected a 17-20 digit ID.")
@@ -201,6 +279,15 @@ write_env() {  # sets NEW_ENV=1 when it creates .env
         '^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$' "Expected a hostname like panel.example.com (no https://).")
     info "Cloudflare Zero Trust > Networks > Tunnels > your tunnel: copy the token (the long value after --token)."
     tunnel_token=$(ask -s "Cloudflare Tunnel token" '^[A-Za-z0-9+/=_-]{80,}$' "That doesn't look like a tunnel token.")
+    info "The web panel's privacy policy and terms show your details. Press Enter to skip one;"
+    info "it shows a placeholder until you add it to .env."
+    # The answers go into double quotes in .env, so these characters can't.
+    local text_re='^[^"$`\\]{0,200}$' text_err='Leave out quotes ("), $, ` and \.'
+    legal_contact=$(ask "Contact for privacy questions (Discord username, email or a URL)" "$text_re" "$text_err")
+    legal_location=$(ask "Country or region of this server, e.g. Germany or the United States" "$text_re" "$text_err")
+    if backups_enabled; then
+        legal_backups="A copy of the database is made every night and before each update, and kept on the same server for ${BACKUP_KEEP_DAYS} days, readable only by the operator."
+    fi
     port=$(pick_port)
 
     (
@@ -228,6 +315,16 @@ WEBAPP_PORT=${port}
 # Cloudflare Tunnel (starts the cloudflared container)
 COMPOSE_PROFILES=tunnel
 CLOUDFLARE_TUNNEL_TOKEN=${tunnel_token}
+
+# The web panel's privacy policy and terms (/privacy, /terms); empty shows a
+# placeholder. If you change BACKUP_KEEP_DAYS, update LEGAL_BACKUPS too.
+LEGAL_CONTACT="${legal_contact}"
+LEGAL_LOCATION="${legal_location}"
+LEGAL_BACKUPS="${legal_backups}"
+
+# Database backups: days of dumps to keep in ${BACKUP_DIR} (run this script
+# again after changing it)
+BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS}
 EOF
     )
     NEW_ENV=1
@@ -332,6 +429,17 @@ check_stack() {  # returns non-zero if any check failed
         wait_for 60 "Cloudflare Tunnel connected" running_with_log tausendsassa-tunnel "Registered tunnel connection" \
             || { failed=1; info "Tunnel log: sudo docker logs tausendsassa-tunnel --tail 30 (check the token)"; }
     fi
+    if backups_enabled && (( PRE_UPDATE_BACKUP == 0 )); then
+        # No backup ran before this update (a first install, or it failed): make
+        # one now, which also shows that the nightly job works.
+        local result
+        if result=$(run_backup); then
+            info "OK   database backup works: $result"
+        else
+            warn "The database backup failed: $result"
+            failed=1
+        fi
+    fi
     return $failed
 }
 
@@ -351,13 +459,42 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 17 4 * * * root FEEDSASSA_DIR=$INSTALL_DIR BACKUP_DIR=$BACKUP_DIR KEEP_DAYS=$BACKUP_KEEP_DAYS $BACKUP_BIN >> /var/log/feedsassa-backup.log 2>&1
 EOF
     $SUDO chmod 644 "$CRON_FILE"
-    info "Nightly backup at 04:17 into $BACKUP_DIR, $BACKUP_KEEP_DAYS days kept (log: /var/log/feedsassa-backup.log)."
+    info "Nightly backup at 04:17 ($(date +%Z) server time) into $BACKUP_DIR, $BACKUP_KEEP_DAYS days kept (log: /var/log/feedsassa-backup.log)."
+}
+
+run_backup() {  # one database dump now with the installed backup script; prints "<file> (<size>)"
+    local out
+    out=$($SUDO env FEEDSASSA_DIR="$INSTALL_DIR" BACKUP_DIR="$BACKUP_DIR" KEEP_DAYS="$BACKUP_KEEP_DAYS" \
+        DB_CONTAINER="$DB_CONTAINER" "$BACKUP_BIN" 2>&1) || { printf '%s' "$out"; return 1; }
+    printf '%s' "${out##*backup written: }"
+}
+
+backup_before_update() {
+    # Dump the database the running containers use before they're replaced, so
+    # an update that goes wrong can be rolled back (DEPLOY.md, section 4). The
+    # update goes on without it if it fails: the nightly backups still exist.
+    backups_enabled || return 0
+    [[ "$($SUDO docker inspect -f '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null)" == true ]] || return 0
+    log "Backing up the database before updating"
+    local result
+    if result=$(run_backup); then
+        PRE_UPDATE_BACKUP=1
+        info "Saved $result"
+    else
+        warn "The backup before updating failed, so this update has none: $result"
+    fi
 }
 
 print_summary() {
-    local url client_id
+    local url client_id backups
     url=$(env_value WEBAPP_BASE_URL)
     client_id=$(env_value DISCORD_CLIENT_ID)
+    if backups_enabled; then
+        backups="nightly and before each update, in ${BACKUP_DIR}, ${BACKUP_KEEP_DAYS} days kept.
+                    Copy them off this server too (DEPLOY.md, section 4)."
+    else
+        backups="off (SKIP_BACKUP_CRON=1)"
+    fi
     log "Done. Remaining steps, if not done yet"
     if tunnel_enabled; then
         cat <<EOF
@@ -379,6 +516,7 @@ EOF
     Update later:   bash ${INSTALL_DIR}/deploy/setup-ubuntu.sh
     Logs:           sudo docker logs -f tausendsassa-bot
     Status:         cd ${INSTALL_DIR} && sudo docker compose ps
+    Backups:        ${backups}
     Backup now:     sudo FEEDSASSA_DIR=${INSTALL_DIR} ${BACKUP_BIN}
 EOF
 }
@@ -386,13 +524,19 @@ EOF
 main() {
     check_system
     install_docker
+    ensure_docker_at_boot
+    local script_before
+    script_before=$(script_version)
     update_code
+    rerun_if_updated "$script_before" "$@"
     write_env
+    BACKUP_KEEP_DAYS=$(backup_keep_days)
     sync_db_password
     prepare_dirs
+    install_backup_cron
+    backup_before_update
     start_stack
     clean_old_images
-    install_backup_cron
     local failed=0
     check_stack || failed=1
     print_summary
