@@ -216,7 +216,8 @@ auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
 `test_security.py` (server boundaries, startup checks), `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads
-`webapp/main.py`'s source).
+`webapp/main.py`'s source), `test_commands.py` (slash commands are registered
+for server installs and server channels only, not User Install or DMs).
 Panel routes can be exercised with Starlette's TestClient and a session cookie
 signed with `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)`; use a throwaway
 database for anything that writes.

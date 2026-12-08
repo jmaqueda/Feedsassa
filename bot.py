@@ -94,7 +94,16 @@ class Tausendsassa(commands.Bot):
         # Slash commands only. commands.Bot requires a prefix; when_mentioned
         # (no prefix commands are registered) avoids its startup warning about
         # the message content intent, which the "!" prefix would need.
-        super().__init__(command_prefix=commands.when_mentioned, intents=intents)
+        # Every command is for servers the bot is in: none is offered through
+        # Discord's User Install (adding the bot to your account) or in DMs,
+        # whatever the Developer Portal's install settings say.
+        super().__init__(
+            command_prefix=commands.when_mentioned,
+            intents=intents,
+            allowed_installs=discord.app_commands.AppInstallationType(guild=True, user=False),
+            allowed_contexts=discord.app_commands.AppCommandContext(
+                guild=True, dm_channel=False, private_channel=False),
+        )
 
         self.cog_loggers: Dict[str, logging.Logger] = {}
 

@@ -65,6 +65,7 @@ and the bot's messages still use the original name.
   - Disabled feeds stay in `/feeds`, so they can be enabled again.
   - A feed has one colour in `/feeds`, the panel and its cards.
   - Feeds created in the panel post as cards.
+  - Slash commands are offered in servers only. Through User Install or in DMs they showed up but couldn't work.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
@@ -159,6 +160,9 @@ Invite the bot with the permissions below, then open the panel at
 ### Bot permissions
 
 View Channels, Send Messages, Embed Links, Attach Files and Manage Webhooks.
+The commands work in servers only: they aren't offered through Discord's User
+Install or in DMs, so you can turn User Install off in the Developer Portal
+(Installation page).
 
 ### Upgrading a Tausendsassa database
 
