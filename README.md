@@ -30,7 +30,7 @@ and the bot's messages still use the original name.
 | **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts (each feed's Videos setting can turn it off). Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
 | **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is turned off after 3 failed deliveries in a row, and can be enabled again once it's fixed. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. |
 | **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel; the panel shows the whole conversation, and a user's answer marks the feedback unread again. |
-| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, crosspost, videos, enable/disable), handle feedback, and read the **Log**. |
+| **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, videos, enable/disable), handle feedback, and read the **Log**. |
 | **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, feeds turned off, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
 
 ## Screenshots
@@ -56,7 +56,7 @@ and the bot's messages still use the original name.
 
 ## Changes from Tausendsassa
 
-- **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called.
+- **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called. Crosspost (publishing a feed's posts in an announcement channel) is gone too: no feed used it, it stopped working after every bot restart, and it needed the Manage Messages permission.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
 - **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
@@ -65,7 +65,6 @@ and the bot's messages still use the original name.
   - Disabled feeds stay in `/feeds`, so they can be enabled again.
   - A feed has one colour in `/feeds`, the panel and its cards.
   - Feeds created in the panel post as cards.
-  - The panel shows and saves a feed's Crosspost setting (before, only `/feeds` had it).
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
@@ -160,8 +159,6 @@ Invite the bot with the permissions below, then open the panel at
 ### Bot permissions
 
 View Channels, Send Messages, Embed Links, Attach Files and Manage Webhooks.
-Add Manage Messages if a feed should publish its posts in an announcement
-channel (crosspost).
 
 ### Upgrading a Tausendsassa database
 

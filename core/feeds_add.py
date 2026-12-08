@@ -345,7 +345,6 @@ class _PreviewConfirmButton(discord.ui.Button):
             "feed_url": L.feed_url,
             "channel_id": L.channel_id,
             "max_items": 3,
-            "crosspost": False,
             "avatar_url": L.avatar_url,
             "embed_template": tpl,
         }

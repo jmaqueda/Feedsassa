@@ -343,8 +343,8 @@ async def post_tests():
 
     hook.calls.clear()
     await FeedCog._post_cv2(stub, 1, dict(cfg, crosspost=True), ch, [entry(_video_url=W("F-Koz2-ciZI"))])
-    check(kinds(hook) == ["card", "publish", "player:" + W("F-Koz2-ciZI"), "publish"],
-          "announcement channel: card and video both published")
+    check(kinds(hook) == ["card", "player:" + W("F-Koz2-ciZI")],
+          "crosspost was removed: a leftover crosspost flag publishes nothing")
 
     hook.calls.clear()
     legacy = entry(_video_url=W("F-Koz2-ciZI"), title="T", footer={"text": "Feed"})
@@ -434,7 +434,7 @@ async def dashboard_tests():
     print("/feeds Videos button")
     from core import feeds_dashboard as fd
     feed = {"name": "LC", "feed_url": "https://www.livechart.me/feeds/headlines", "channel_id": 5,
-            "color": 0x3498DB, "crosspost": False, "embed_template": {"cv2": True, "categories": ["Anime"]}}
+            "color": 0x3498DB, "embed_template": {"cv2": True, "categories": ["Anime"]}}
     view = fd.FeedDetailLayout(None, None, feed)
     check("Videos: on" in texts(view) and "🎬 Turn videos off" in buttons(view), "detail view: on, button turns it off")
     view.to_components()  # raises if layout limits are violated

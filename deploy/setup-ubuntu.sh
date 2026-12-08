@@ -536,7 +536,6 @@ EOF
          ${url}/auth/callback
     3. Invite the bot:
          https://discord.com/oauth2/authorize?client_id=${client_id}&permissions=536923136&scope=bot%20applications.commands
-       (to publish posts in announcement channels, also grant Manage Messages)
     4. Open ${url} and log in with Discord.
 
     Update later:   bash ${INSTALL_DIR}/deploy/setup-ubuntu.sh

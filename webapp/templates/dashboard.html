@@ -62,9 +62,6 @@
             {% if cats %}
             <p class="text-xs text-muted truncate">🏷️ {{ cats | join(', ') }}</p>
             {% endif %}
-            {% if feed.crosspost %}
-            <p class="text-xs text-muted truncate">📢 Crosspost on</p>
-            {% endif %}
             {% if not feed_videos_on(feed) %}
             <p class="text-xs text-muted truncate">🎬 Videos off</p>
             {% endif %}
@@ -141,17 +138,7 @@
               </div>
             </div>
             <div>
-              {# Same setting as Crosspost in /feeds. The hidden 0 is sent when the box is unticked. #}
-              <input type="hidden" name="crosspost" value="0" />
-              <label class="inline-flex items-center gap-2 text-sm text-white cursor-pointer">
-                <input type="checkbox" name="crosspost" value="1" {% if feed.crosspost %}checked{% endif %}
-                       class="h-4 w-4 accent-discord cursor-pointer" />
-                Crosspost
-              </label>
-              <p class="text-xs text-muted mt-0.5">Publish each post to the servers that follow this channel. Announcement channels only; the bot needs Manage Messages there.</p>
-            </div>
-            <div>
-              {# Same setting as the Videos button in /feeds. #}
+              {# Same setting as the Videos button in /feeds. The hidden 0 is sent when the box is unticked. #}
               <input type="hidden" name="video_followups" value="0" />
               <label class="inline-flex items-center gap-2 text-sm text-white cursor-pointer">
                 <input type="checkbox" name="video_followups" value="1" {% if feed_videos_on(feed) %}checked{% endif %}
@@ -246,14 +233,6 @@
                        class="color-text flex-1 min-w-0 px-2 py-1 rounded bg-bg border border-border text-sm text-white focus:outline-none focus:border-discord" />
               </div>
             </div>
-          </div>
-          <div>
-            <label class="inline-flex items-center gap-2 text-sm text-white cursor-pointer">
-              <input type="checkbox" name="crosspost" value="1"
-                     class="h-4 w-4 accent-discord cursor-pointer" />
-              Crosspost
-            </label>
-            <p class="text-xs text-muted mt-0.5">Publish each post to the servers that follow this channel. Announcement channels only; the bot needs Manage Messages there.</p>
           </div>
           <div>
             <input type="hidden" name="video_followups" value="0" />

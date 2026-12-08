@@ -278,7 +278,6 @@ class FeedCog(commands.Cog):
             "avatar_url": feed.avatar_url,
             "color": color,
             "max_items": feed.max_items,
-            "crosspost": feed.crosspost,
             "embed_template": tpl,
             "enabled": feed.enabled,
             "cv2": tpl.get("cv2", False) if isinstance(tpl, dict) else False,
@@ -717,16 +716,6 @@ class FeedCog(commands.Cog):
                     await rss.mark_entry_posted(guild_id, guid, msg.id, channel.id, self.bot.db, feed_id=feed_cfg.get("id"), entry_link=entry_link)
                     posts_made += 1
 
-                    if feed_cfg.get("crosspost"):
-                        try:
-                            await msg.publish()
-                        except discord.HTTPException as exc:
-                            self.log.warning("Publish failed for %s: %s", name, exc)
-                            await feed_events.record(
-                                self.bot.db, guild_id, "warning", "publish_failed",
-                                "Posted, but couldn't publish (crosspost) it: "
-                                f"{feed_events.short_error(exc)}", feed_cfg)
-
                     if not is_update:
                         await self._post_video_followup(channel, feed_cfg, e, entry_link)
 
@@ -892,16 +881,6 @@ class FeedCog(commands.Cog):
                         entry_link=entry_link, media_count=media_count)
                     posts_made += 1
 
-                    if feed_cfg.get("crosspost"):
-                        try:
-                            await msg.publish()
-                        except discord.HTTPException as exc:
-                            self.log.warning("Publish failed for %s: %s", name, exc)
-                            await feed_events.record(
-                                self.bot.db, guild_id, "warning", "publish_failed",
-                                "Posted, but couldn't publish (crosspost) it: "
-                                f"{feed_events.short_error(exc)}", feed_cfg)
-
                     if not is_update:
                         await self._post_video_followup(channel, feed_cfg, e, entry_link)
 
@@ -938,16 +917,11 @@ class FeedCog(commands.Cog):
                 return
             webhook = await self.get_or_create_webhook(channel, name)
             if webhook:
-                msg = await webhook.send(content=video_url, username=name,
-                                         avatar_url=feed_cfg.get("avatar_url"), wait=True)
+                await webhook.send(content=video_url, username=name,
+                                   avatar_url=feed_cfg.get("avatar_url"), wait=True)
             else:
-                msg = await channel.send(content=video_url)
+                await channel.send(content=video_url)
             self.log.info("Posted video for %s: %s", name, video_url)
-            if msg and feed_cfg.get("crosspost"):
-                try:
-                    await msg.publish()
-                except discord.HTTPException as exc:
-                    self.log.warning("Publish failed for %s video: %s", name, exc)
         except Exception as exc:
             self.log.warning("Video follow-up failed for %s", name, exc_info=True)
             guild_id = _guild_id_of(channel)
@@ -989,15 +963,6 @@ class FeedCog(commands.Cog):
                                         self.bot.db, feed_id=feed_cfg.get("id"),
                                         entry_link=entry.get("entry_link"),
                                         media_count=1)
-            if feed_cfg.get("crosspost"):
-                try:
-                    await msg.publish()
-                except discord.HTTPException as exc:
-                    self.log.warning("Publish failed for %s: %s", name, exc)
-                    await feed_events.record(
-                        self.bot.db, guild_id, "warning", "publish_failed",
-                        "Posted, but couldn't publish (crosspost) it: "
-                        f"{feed_events.short_error(exc)}", feed_cfg)
 
     @tasks.loop(minutes=POLL_INTERVAL_MINUTES, reconnect=True)
     async def poll_loop(self):

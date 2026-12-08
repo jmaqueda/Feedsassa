@@ -127,10 +127,11 @@ One table, written by the bot (`core/feed_events.record`) and the panel
 (info/warning/error), kind, message, actor (id, name) and source
 (bot/discord/panel). Kinds: `fetch_failing`, `fetch_recovered`,
 `delivery_failed`, `delivery_recovered`, `feed_auto_disabled`, `post_failed`,
-`read_failed`, `publish_failed`, `video_failed`, `webhook_created`,
+`read_failed`, `video_failed`, `webhook_created`,
 `feed_added`, `feed_updated`, `feed_enabled`, `feed_disabled`, `feed_deleted`,
 `feedback_updated`, `feedback_replied`, `settings_updated`. Older rows may
-have `feed_auto_deleted` (before feeds were turned off instead).
+have `feed_auto_deleted` (before feeds were turned off instead) or
+`publish_failed` (before crosspost was removed).
 
 - Recording never raises; without the table the bot warns once and stops.
 - Panel entries are written after the change on their own connection.

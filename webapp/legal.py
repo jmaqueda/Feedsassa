@@ -168,8 +168,7 @@ Bot, you agree to these Terms. If you do not agree, do not use the Bot.
 1. **Server Management**: Admins are responsible for adding and configuring the
    Bot in their servers.
 2. **Permissions**: Give the Bot the permissions it needs: view channels, send
-   messages, embed links, attach files and manage webhooks (plus manage
-   messages to publish posts in announcement channels).
+   messages, embed links, attach files and manage webhooks.
 3. **Content Compliance**: Do not use the Bot to distribute illegal content or
    spam, or to violate Discord's Terms of Service or Community Guidelines.
 4. **Feed Sources**: Admins are responsible for the feeds they configure. The

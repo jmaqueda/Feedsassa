@@ -88,8 +88,7 @@ Then:
 - **Discord Developer Portal → OAuth2 → Redirects**: add
   `https://panel.example.com/auth/callback`.
 - **Invite the bot** with the link the script prints (View Channels, Send
-  Messages, Embed Links, Attach Files, Manage Webhooks; add Manage Messages to
-  publish posts in announcement channels).
+  Messages, Embed Links, Attach Files, Manage Webhooks).
 - Open `https://panel.example.com` and log in with Discord.
 - **Skipped the privacy questions?** Fill them in before other servers use the
   bot: set `LEGAL_CONTACT` and `LEGAL_LOCATION` in `~/feedsassa/.env`

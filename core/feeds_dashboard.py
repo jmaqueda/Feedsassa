@@ -161,8 +161,7 @@ class FeedDetailLayout(discord.ui.LayoutView):
             f"## 📰 {feed['name']}",
             f"-# {kind} · {_channel_name(guild, feed.get('channel_id'))} · {'✅ enabled' if enabled else '⏸ disabled'}",
             f"-# URL: {feed['feed_url']}",
-            f"-# Color: #{color:06X} · Crosspost: {'on' if feed.get('crosspost') else 'off'}"
-            f" · Videos: {'on' if followups_on(feed.get('embed_template')) else 'off'}",
+            f"-# Color: #{color:06X} · Videos: {'on' if followups_on(feed.get('embed_template')) else 'off'}",
             f"-# Categories: {', '.join(cats) if cats else 'all'}",
         ]
         container.add_item(discord.ui.TextDisplay("\n".join(lines)))
@@ -423,9 +422,7 @@ class _EditModal(discord.ui.Modal):
                                                 required=False, max_length=500)
         self.color_field = discord.ui.TextInput(label="Color (name/RGB/hex)", default=f"{current_color:06X}",
                                                max_length=50, required=True)
-        self.crosspost_field = discord.ui.TextInput(label="Crosspost (true/false)",
-                                                   default=str(feed.get("crosspost", False)).lower(), max_length=5, required=True)
-        for f in (self.name_field, self.url_field, self.avatar_field, self.color_field, self.crosspost_field):
+        for f in (self.name_field, self.url_field, self.avatar_field, self.color_field):
             self.add_item(f)
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -434,11 +431,6 @@ class _EditModal(discord.ui.Modal):
         if color_hex is None:
             await interaction.response.send_message(f"❌ Invalid color: `{self.color_field.value}`", ephemeral=True)
             return
-        cp = self.crosspost_field.value.lower().strip()
-        if cp not in ("true", "false", "1", "0", "yes", "no"):
-            await interaction.response.send_message(f"❌ Invalid crosspost value: `{self.crosspost_field.value}` (use true/false)", ephemeral=True)
-            return
-        crosspost = cp in ("true", "1", "yes")
 
         tpl = _build_embed_template(self.name_field.value, _normalize_feed_url(self.url_field.value), color_hex)
         # Rebuilding the template must not drop settings stored alongside it
@@ -452,7 +444,6 @@ class _EditModal(discord.ui.Modal):
             "name": self.name_field.value,
             "feed_url": _normalize_feed_url(self.url_field.value),
             "avatar_url": self.avatar_field.value or None,
-            "crosspost": crosspost,
             "embed_template": tpl,
         }
         old_name = self.feed.get("name")
@@ -577,7 +568,6 @@ class _AddCreateButton(discord.ui.Button):
             "feed_url": L.feed_url,
             "channel_id": L.channel_id,
             "max_items": 3,
-            "crosspost": False,
             "avatar_url": L.avatar_url,
             "embed_template": _build_embed_template(L.name, L.feed_url, L.color_hex),
         }

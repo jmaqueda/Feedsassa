@@ -206,7 +206,7 @@ async def main():
     check(len(alerts.sent[0][0]) <= 2000 and "\\*Bold\\*" in alerts.sent[0][0],
           "the feed name is escaped and the notice fits one message")
 
-    print("posting errors and failed crossposts")
+    print("posting errors")
     events = Events()
     db = types.SimpleNamespace(events=events)
 
@@ -228,11 +228,13 @@ async def main():
     check('"Big News"' in events.rows[0]["message"] and "Missing Permissions" in events.rows[0]["message"]
           and events.rows[0]["level"] == "error", "names the entry and the error: %s" % events.rows[0]["message"])
 
+    published = []
+
     class Msg:
         id = 77
 
         async def publish(self):
-            raise discord.HTTPException(types.SimpleNamespace(status=403, reason="Forbidden"), "Not an announcement channel")
+            published.append(self.id)
 
     class Hook:
         async def send(self, **kw):
@@ -261,22 +263,22 @@ async def main():
                                        types.SimpleNamespace(id=42), [dict(entry)])
     finally:
         rss.mark_entry_posted = orig_mark
-    check(p == 1 and posted == ["g1"], "the card still counts as posted")
-    check([r["kind"] for r in events.rows] == ["publish_failed"] and events.rows[0]["level"] == "warning",
-          "failed crosspost recorded as a warning")
+    check(p == 1 and posted == ["g1"], "the card is posted")
+    check(published == [] and events.rows == [],
+          "crosspost was removed: a leftover crosspost flag publishes nothing and logs nothing")
 
     print("admin changes via /feeds")
     secret = "https://discord.com/api/webhooks/1/SECRETTOKEN"
     old = {"name": "A", "feed_url": "https://a", "channel_id": 1, "webhook_url": secret,
-           "avatar_url": None, "crosspost": False,
+           "avatar_url": None,
            "embed_template": {"cv2": True, "categories": ["Anime"], "color": 0x3498DB}}
     upd = {"name": "B", "feed_url": "https://b", "channel_id": 2, "webhook_url": secret + "2",
-           "avatar_url": "https://img", "crosspost": True,
+           "avatar_url": "https://img",
            "embed_template": {"cv2": True, "color": 0xFF0000}}
     names = {1: "channel 1", 2: "#feed-test"}
     ch = feed_events.describe_feed_changes(old, upd, lambda cid: names[cid])
     check(ch == ['renamed "A" → "B"', "URL → https://b", "channel → #feed-test (was channel 1)",
-                 "avatar changed", "crosspost on",
+                 "avatar changed",
                  "categories Anime → all", "colour → #FF0000"], "every change described: %s" % ch)
     check(not any("SECRET" in c or "webhook" in c for c in ch),
           "a webhook URL in the update is never described or shown")

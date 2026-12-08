@@ -425,7 +425,7 @@ async def dashboard(request: Request, guild_id: int):
         # Not webhook_url: it holds a token and the bot doesn't use it.
         feeds = await conn.fetch(
             "SELECT id, name, feed_url, channel_id, "
-            "avatar_url, color, crosspost, enabled, failure_count, embed_template "
+            "avatar_url, color, enabled, failure_count, embed_template "
             "FROM feeds WHERE guild_id = $1 ORDER BY name",
             guild_id,
         )
@@ -635,8 +635,6 @@ def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list
         changes.append("avatar removed" if not new["avatar_url"] else "avatar changed")
     if new["color"] is not None and new["color"] != feed_color(dict(old)):
         changes.append(f"colour → #{new['color']:06X}")
-    if new.get("crosspost") is not None and new["crosspost"] != bool(old.get("crosspost")):
-        changes.append("crosspost " + ("on" if new["crosspost"] else "off"))
     if new.get("categories") is not None:
         before = feed_categories(dict(old))
         if new["categories"] != before:
@@ -659,10 +657,8 @@ async def feed_create(
     avatar_url: Optional[str] = Form(None),
     color: Optional[str] = Form(None),
     categories: Optional[str] = Form(None),
-    crosspost: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
-    publish = crosspost == "1"   # the checkbox; unticked sends nothing
     # Videos: on unless the form says otherwise (a form without it gets the default).
     videos = _checkbox(await request.form(), "video_followups") is not False
     color_value = _parse_color(color) if (color or "").strip() else DEFAULT_FEED_COLOR
@@ -684,15 +680,14 @@ async def feed_create(
         new_id = await conn.fetchval(
             """INSERT INTO feeds
                (guild_id, name, feed_url, channel_id, avatar_url,
-                color, crosspost, embed_template, enabled, failure_count)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,true,0)
+                color, embed_template, enabled, failure_count)
+               VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,true,0)
                RETURNING id""",
             guild_id, name, feed_url, channel, avatar_url or None,
-            color_value, publish, json.dumps(template),
+            color_value, json.dumps(template),
         )
     labels = _channel_labels(channels)
     extras = (([f"only categories: {', '.join(cats)}"] if cats else [])
-              + (["crosspost on"] if publish else [])
               + ([] if videos else ["video follow-ups off"]))
     await _log_event(
         guild_id, "feed_added",
@@ -722,9 +717,8 @@ async def feed_update(
     form = await request.form()
     cats = _parse_categories(form["categories"]) if "categories" in form else None
     cats_json = None if cats is None else json.dumps(cats)
-    # Checkboxes: a hidden "0" plus the box's "1" when ticked (an unticked box
-    # sends nothing). A form without the field leaves the setting alone.
-    publish = _checkbox(form, "crosspost")
+    # Videos checkbox: a hidden "0" plus the box's "1" when ticked (an unticked
+    # box sends nothing). A form without the field leaves the setting alone.
     videos = _checkbox(form, "video_followups")
     # Colour: same input as the /feeds Edit modal; blank keeps the current one.
     color_value = _parse_color(color)
@@ -732,7 +726,7 @@ async def feed_update(
         return _back_with_notice(request, guild_id, _bad_color_text(color))
     async with pool.acquire() as conn:
         old = await conn.fetchrow(
-            "SELECT name, feed_url, channel_id, avatar_url, color, crosspost, "
+            "SELECT name, feed_url, channel_id, avatar_url, color, "
             "embed_template FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
     if not old:
         raise HTTPException(status_code=404, detail="Feed not found")
@@ -745,13 +739,12 @@ async def feed_update(
             return _back_with_notice(request, guild_id, problem)
     new = {"name": name, "feed_url": feed_url, "channel_id": channel,
            "avatar_url": avatar_url or None, "color": color_value, "categories": cats,
-           "crosspost": publish, "videos": videos}
+           "videos": videos}
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute(
                 """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3,
                    avatar_url=$4, color=COALESCE($5, color),
-                   crosspost=COALESCE($9, crosspost),
                    embed_template = CASE
                        WHEN $8::jsonb IS NULL THEN embed_template
                        WHEN $8::jsonb = '[]'::jsonb THEN embed_template - 'categories'
@@ -761,7 +754,7 @@ async def feed_update(
                    WHERE id=$6 AND guild_id=$7""",
                 name, feed_url, channel, avatar_url or None,
                 color_value,
-                feed_id, guild_id, cats_json, publish,
+                feed_id, guild_id, cats_json,
             )
             if color_value is not None:
                 # Keep the template's colour in step: /feeds reads it as a

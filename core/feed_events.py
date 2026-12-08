@@ -91,8 +91,6 @@ def describe_feed_changes(old: dict, updates: dict,
                        f"(was {channel_name(old.get('channel_id'))})")
     if differs("avatar_url"):
         changes.append("avatar removed" if not updates["avatar_url"] else "avatar changed")
-    if differs("crosspost"):
-        changes.append("crosspost " + ("on" if updates["crosspost"] else "off"))
     if differs("max_items"):
         changes.append(f"max items {old.get('max_items')} → {updates['max_items']}")
     if "embed_template" in updates:
