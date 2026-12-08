@@ -42,7 +42,7 @@ and the bot's messages still use the original name.
   </tr>
   <tr>
     <td><img src="resources/screenshots/feed-post.png" width="400" alt="Feed post: a card with the article image, Open and Feedback buttons"></td>
-    <td><img src="resources/screenshots/web-panel.png" width="400" alt="Web panel: feeds, feedback, Log and server settings"></td>
+    <td><img src="resources/screenshots/web-panel.png" width="400" alt="Web panel: feeds (one with videos off), feedback, Log and server settings"></td>
   </tr>
 </table>
 
@@ -69,6 +69,7 @@ and the bot's messages still use the original name.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
+  - `/feeds` buttons and forms no longer undo a change made in the web panel while `/feeds` was open.
   - Imgur `.gifv` links are posted as they are, not cut to `.gif`.
   - The panel's feed URL checker always says why a check failed (it could show an empty error).
   - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
@@ -201,6 +202,10 @@ for t in tests/test_*.py; do
     tausendsassa-bot python "$t" /src
 done
 ```
+
+`tests/test_panel_feeds.py` tests the web panel's feed forms. It skips in the bot
+image: it runs in the webapp image against a throwaway PostgreSQL, where it
+creates and drops its own database (the commands are at the top of the file).
 
 ## Credits and license
 
