@@ -218,9 +218,13 @@ auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered
 for server installs and server channels only, not User Install or DMs).
-Panel routes can be exercised with Starlette's TestClient and a session cookie
-signed with `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)`; use a throwaway
-database for anything that writes.
+`test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
+entries, scalar templates) runs in the webapp image against a Postgres it can
+create and drop its own database on; it prints SKIPPED in the bot image or
+without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
+with Starlette's TestClient, a session cookie signed with
+`itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)` and a fake bot API; do the
+same, on a throwaway database, for other panel routes that write.
 
 ## Known limitations
 

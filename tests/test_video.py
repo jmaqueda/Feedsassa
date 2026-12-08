@@ -410,6 +410,7 @@ def interaction(admin=True):
 
 
 class DashCog:
+    """self.feed is the feed as the database holds it."""
     def __init__(self, feed):
         self.feed, self.updates, self.stats = feed, [], {}
 
@@ -420,6 +421,9 @@ class DashCog:
 
     async def get_guild_feeds(self, guild_id):
         return [self.feed]
+
+    async def get_feed_fresh(self, guild_id, name):
+        return self.feed if self.feed["name"] == name else None
 
 
 def texts(view):
@@ -466,6 +470,38 @@ async def dashboard_tests():
     tpl_saved = cog.updates[-1]["embed_template"]
     check(tpl_saved.get("video_followups") is False and tpl_saved.get("categories") == ["Anime"]
           and tpl_saved.get("cv2") is True, "rebuilt template keeps cv2, categories and Videos off: %s" % tpl_saved)
+
+    print("/feeds edits start from the stored template, not the view's copy")
+    # The view was drawn before the web panel changed the feed: categories
+    # Anime -> Manga, colour, Videos off. Each /feeds edit must keep those.
+    stale = {"name": "LC", "feed_url": "https://www.livechart.me/feeds/headlines", "channel_id": 5,
+             "color": 0x3498DB, "embed_template": {"cv2": True, "categories": ["Anime"], "color": 0x3498DB}}
+    stored = dict(stale, color=0xFF0000,
+                  embed_template={"cv2": True, "categories": ["Manga"], "color": 0xFF0000})
+    cog = DashCog(dict(stored))
+    await fd._VideosButton(cog, stale).callback(interaction())
+    check(cog.updates[-1]["embed_template"] == dict(stored["embed_template"], video_followups=False),
+          "Videos button keeps the panel's categories and colour: %s" % cog.updates[-1])
+
+    cog = DashCog(dict(stored, embed_template=dict(stored["embed_template"], video_followups=False)))
+    m = fd._CategoriesModal(cog, stale)
+    m.cats_field._value = "News"
+    await m.on_submit(interaction())
+    check(cog.updates[-1]["embed_template"] == {"cv2": True, "categories": ["News"], "color": 0xFF0000,
+                                                "video_followups": False},
+          "Categories modal keeps the panel's Videos off and colour: %s" % cog.updates[-1])
+
+    cog = DashCog(dict(stored, embed_template=dict(stored["embed_template"], video_followups=False)))
+    await fd._EditModal(cog, stale).on_submit(interaction())
+    t = cog.updates[-1]["embed_template"]
+    check(t.get("categories") == ["Manga"] and t.get("video_followups") is False,
+          "Edit modal keeps the panel's categories and Videos off: %s" % t)
+
+    cog = DashCog(dict(stored, name="Renamed"))
+    it = interaction()
+    await fd._VideosButton(cog, stale).callback(it)
+    check(cog.updates[-1]["embed_template"] == dict(stale["embed_template"], video_followups=False),
+          "feed renamed meanwhile: falls back to the view's copy (update_feed then finds no such feed)")
 
 
 async def main():

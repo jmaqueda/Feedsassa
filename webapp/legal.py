@@ -147,7 +147,7 @@ For privacy questions or requests:
 
 TERMS_OF_SERVICE = """# Terms of Service
 
-**Last Updated:** December 3, 2026
+**Last Updated:** December 7, 2026
 
 These Terms of Service ("Terms") govern your use of this Discord bot ("Bot")
 and its web admin panel ("Web Panel"). The Bot is an instance of Feedsassa,

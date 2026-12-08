@@ -296,6 +296,16 @@ class FeedCog(commands.Cog):
 
         return []
 
+    async def get_feed_fresh(self, guild_id: int, feed_name: str) -> Optional[dict]:
+        """The feed as the database has it now, or None. The cache above is
+        refreshed once per poll, so it can miss a change made in the web panel
+        since; /feeds edits that write the whole embed_template back start from
+        this instead, so they don't undo that change."""
+        if not self.bot.db:
+            return None
+        feed = await self.bot.db.feeds.get_feed_by_name(guild_id, feed_name)
+        return self._feed_to_dict(feed) if feed else None
+
     def _channel_label(self, channel_id) -> str:
         """'#name' for a channel the bot can see, else 'channel <id>' (web panel Log)."""
         try:

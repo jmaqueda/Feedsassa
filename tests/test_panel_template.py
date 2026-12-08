@@ -1,13 +1,18 @@
-"""The web panel gives a new feed the same card template as /feeds.
+"""The web panel gives a new feed the same card template as /feeds, and its
+page templates keep template values out of inline JavaScript.
 
 The panel image doesn't include the bot's code, so webapp.main keeps its own
 copy (_new_feed_template) of core.feeds_config.new_feed_template, which the
 /feeds add flow uses. This catches the two drifting apart. The panel's function is read from webapp/main.py's source,
 so the test runs in the bot image like the others.
 
+CLAUDE.md: template values never go into inline JavaScript (<script> blocks or
+on...= handlers); they go in data- attributes.
+
 Run: python tests/test_panel_template.py /path/to/Tausendsassa
 """
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -46,5 +51,14 @@ for url in ("https://example.com/feed.xml", "https://bsky.app/profile/bsky.app/r
         mine, theirs = panel_template("News", url, color), new_feed_template("News", url, color)
         check(mine == theirs, "%s, colour %06X: %s" % (
             url, color, "same template" if mine == theirs else "differs: panel %r, bot %r" % (mine, theirs)))
+
+print("no template values in inline JavaScript")
+TEMPLATE_VALUE = re.compile(r"\{\{|\{%")
+for page in sorted((REPO / "webapp" / "templates").glob("*.html")):
+    html = page.read_text(encoding="utf-8")
+    scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.S | re.I)
+    handlers = re.findall(r"\son[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*')", html, re.I)
+    bad = [s.strip()[:80] for s in scripts + handlers if TEMPLATE_VALUE.search(s)]
+    check(not bad, "%s: %s" % (page.name, "clean" if not bad else "template value in JS: %r" % bad))
 
 print(f"\nAll {ok_count} checks passed.")

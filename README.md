@@ -65,7 +65,7 @@ and the bot's messages still use the original name.
   - Disabled feeds stay in `/feeds`, so they can be enabled again.
   - A feed has one colour in `/feeds`, the panel and its cards.
   - Feeds created in the panel post as cards.
-  - Slash commands are offered in servers only. Through User Install or in DMs they showed up but couldn't work.
+  - All slash commands, `/help` included, are now offered in servers only. Through User Install or in DMs, `/feeds` and `/feedback` showed up but couldn't work.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.

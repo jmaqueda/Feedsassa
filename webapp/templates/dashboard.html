@@ -451,6 +451,9 @@
 </div>{# end grid #}
 </div>{# end panel-overview #}
 
+{# Data for the script below: template values go in data- attributes, never into inline JavaScript. #}
+<div id="color-names" hidden data-names="{{ color_names_json }}"></div>
+
 <script>
 function showTab(name) {
   document.querySelectorAll('[id^="panel-"]').forEach(p => p.style.display = 'none');
@@ -470,7 +473,7 @@ function showTab(name) {
 // Feed colour: the text field takes what the /feeds Edit modal takes (a name,
 // "R, G, B" or hex); the swatch previews it and picking a swatch fills it in.
 // The server validates with the bot's own parser, so this is preview only.
-const COLOR_NAMES = {{ color_names_json | safe }};
+const COLOR_NAMES = JSON.parse(document.getElementById('color-names').dataset.names || '{}');
 function parseColor(text) {
   const s = (text || '').trim();
   if (!s) return null;

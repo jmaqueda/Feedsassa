@@ -1,0 +1,359 @@
+"""The web panel's feed routes against a real Postgres: the dashboard, saving
+and creating feeds (category filter, colour, Videos checkbox), the Log entries
+they write, and fields that can't be set from the panel (crosspost, webhook
+URL, bot name).
+
+It needs the webapp image (FastAPI) and a Postgres server it may create a
+database on. It creates its own throwaway database, loads db/schema.sql into
+it and drops it at the end; no other database is touched. The bot API is faked
+in-process. Without those (e.g. in the bot image the other tests run in) it
+prints SKIPPED and exits 0.
+
+  docker run -d --name panel-test-db -e POSTGRES_PASSWORD=test postgres:16-alpine
+  docker run --rm --network container:panel-test-db -v "$PWD:/src:ro" -w /src \\
+    -e PYTHONPATH=/src -e PANEL_TEST_DB_HOST=127.0.0.1 -e PANEL_TEST_DB_USER=postgres \\
+    -e PANEL_TEST_DB_PASSWORD=test tausendsassa-webapp python tests/test_panel_feeds.py /src
+  docker rm -f panel-test-db
+
+Run: python tests/test_panel_feeds.py /path/to/Tausendsassa
+"""
+import asyncio
+import base64
+import html as htmllib
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+REPO = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(REPO))
+
+try:
+    import asyncpg
+    import fastapi  # noqa: F401  (the webapp image only)
+    from itsdangerous import TimestampSigner
+    from starlette.testclient import TestClient
+except ImportError as exc:
+    print(f"SKIPPED: needs the webapp image ({exc.name} is missing)")
+    sys.exit(0)
+
+if not os.environ.get("PANEL_TEST_DB_HOST"):
+    print("SKIPPED: set PANEL_TEST_DB_HOST/_USER/_PASSWORD to a Postgres server "
+          "it may create a throwaway database on (see the docstring)")
+    sys.exit(0)
+
+GID = 111
+ok_count = 0
+
+
+def check(cond, msg):
+    global ok_count
+    if not cond:
+        raise AssertionError(msg)
+    ok_count += 1
+    print("  ok -", msg)
+
+
+# ── Fake bot API: channels 5 and 6, user 1 is an admin ──────────────────────
+CHANNELS = [{"id": "5", "name": "anime-news", "category": "Feeds", "position": 0},
+            {"id": "6", "name": "manga-news", "category": "Feeds", "position": 1}]
+
+
+class FakeBotApi(BaseHTTPRequestHandler):
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        admin = re.search(r"/admin/(\d+)$", self.path)
+        if admin:
+            self._send({"admin": admin.group(1) == "1"})
+        elif self.path.endswith("/channels"):
+            self._send(CHANNELS)
+        else:
+            self._send({})
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self._send({"ok": True} if self.path.endswith("/dm") else {})
+
+    def log_message(self, *args):
+        pass
+
+
+api = ThreadingHTTPServer(("127.0.0.1", 0), FakeBotApi)
+threading.Thread(target=api.serve_forever, daemon=True).start()
+
+# ── Throwaway database ──────────────────────────────────────────────────────
+SERVER = dict(host=os.environ["PANEL_TEST_DB_HOST"], port=int(os.environ.get("PANEL_TEST_DB_PORT", "5432")),
+              user=os.environ.get("PANEL_TEST_DB_USER", "postgres"),
+              password=os.environ.get("PANEL_TEST_DB_PASSWORD", ""))
+DB_NAME = f"feedsassa_panel_test_{secrets.token_hex(4)}"
+
+
+async def admin_sql(sql):
+    conn = await asyncpg.connect(database=os.environ.get("PANEL_TEST_DB_ADMIN_DB", "postgres"), **SERVER)
+    try:
+        await conn.execute(sql)
+    finally:
+        await conn.close()
+
+
+async def db(query, *args, fetch=False):
+    conn = await asyncpg.connect(database=DB_NAME, **SERVER)
+    try:
+        return await (conn.fetch(query, *args) if fetch else conn.execute(query, *args))
+    finally:
+        await conn.close()
+
+
+def run(query, *args, fetch=False):
+    return asyncio.run(db(query, *args, fetch=fetch))
+
+
+asyncio.run(admin_sql(f'CREATE DATABASE "{DB_NAME}"'))
+try:
+    run((REPO / "db" / "schema.sql").read_text(encoding="utf-8"))
+    os.environ.update(DB_HOST=SERVER["host"], DB_PORT=str(SERVER["port"]), DB_USER=SERVER["user"],
+                      DB_PASSWORD=SERVER["password"], DB_NAME=DB_NAME,
+                      WEBAPP_SECRET_KEY="panel-test-secret", WEBAPP_BASE_URL="http://localhost:8081",
+                      BOT_API_BASE=f"http://127.0.0.1:{api.server_address[1]}", LOG_LEVEL="WARNING")
+    import webapp.main as m
+
+    def core(t):
+        """The template without its colour key (checked separately)."""
+        return None if t is None else {k: v for k, v in t.items() if k != "color"}
+
+    def col(name):
+        return run("SELECT color FROM feeds WHERE name=$1", name, fetch=True)[0]["color"]
+
+    def tpl(name):
+        raw = run("SELECT embed_template FROM feeds WHERE name=$1", name, fetch=True)[0]["embed_template"]
+        return None if raw is None else json.loads(raw)
+
+    def crosspost(name):
+        return run("SELECT crosspost FROM feeds WHERE name=$1", name, fetch=True)[0]["crosspost"]
+
+    def events():
+        return [dict(r) for r in run(
+            "SELECT kind, feed_id, feed_name, message, actor_id, actor_name, source "
+            "FROM bot_events ORDER BY id", fetch=True)]
+
+    run("INSERT INTO guilds (id, name) VALUES ($1, 'g')", GID)
+    seed = [("WithCats", {"cv2": True, "title": "{title}", "categories": ["Anime", "Manga"]}),
+            ("NoTemplate", None), ("Cv2Only", {"cv2": True}), ("StringCats", {"categories": "News, Tech"})]
+    for name, t in seed:
+        run("INSERT INTO feeds (guild_id, name, feed_url, channel_id, embed_template) "
+            "VALUES ($1, $2, 'https://example.com/f', 5, $3::jsonb)",
+            GID, name, None if t is None else json.dumps(t))
+    ids = {r["name"]: r["id"] for r in run("SELECT id, name FROM feeds", fetch=True)}
+    HOOK = "https://discord.com/api/webhooks/9/SEEDSECRET"
+    run("UPDATE feeds SET webhook_url=$1, username='Seeded' WHERE name='WithCats'", HOOK)
+
+    session = {"user": {"id": "1", "username": "c", "avatar": None, "is_owner": False,
+                        "guilds": [{"id": str(GID), "name": "g", "icon": None}]}}
+    cookie = TimestampSigner(os.environ["WEBAPP_SECRET_KEY"]).sign(
+        base64.b64encode(json.dumps(session).encode())).decode()
+
+    def form(name, **extra):
+        base = {"name": name, "feed_url": "https://example.com/f", "channel_id": "5",
+                "avatar_url": "", "color": "#5865F2"}
+        base.update(extra)
+        return base
+
+    with TestClient(m.app) as c:
+        c.cookies.set("session", cookie)
+
+        def save(name, **extra):
+            return c.post(f"/guild/{GID}/feeds/{ids[name]}/update", data=form(name, **extra),
+                          follow_redirects=False).status_code
+
+        def create(name, **extra):
+            return c.post(f"/guild/{GID}/feeds", data=form(name, **extra), follow_redirects=False).status_code
+
+        print("dashboard")
+        page = c.get(f"/guild/{GID}").text
+        vals = re.findall(r'name="categories" value="([^"]*)"', page)
+        check(sorted(vals) == sorted(["Anime, Manga", "", "", "News, Tech"]), "edit fields prefilled: %s" % vals)
+        check("🏷️ Anime, Manga" in page and "🏷️ News, Tech" in page, "summary rows show the filter")
+        check(page.count('name="categories"') == 5, "a field in each of 4 edit forms + the create form")
+        check("SEEDSECRET" not in page and "api/webhooks" not in page, "the page never shows a webhook URL")
+        check('name="webhook_url"' not in page and 'name="username"' not in page,
+              "no Webhook URL or Bot username fields")
+        names_attr = re.search(r'id="color-names" hidden data-names="([^"]*)"', page)
+        names = json.loads(htmllib.unescape(names_attr.group(1))) if names_attr else {}
+        check(names.get("red", "").startswith("#") and "COLOR_NAMES = JSON.parse(" in page,
+              "colour names reach the script as a data- attribute, not inline JavaScript")
+
+        print("save: category filter")
+        check(save("WithCats", categories="") == 303, "save -> 303")
+        check(core(tpl("WithCats")) == {"cv2": True, "title": "{title}"},
+              "blank clears only categories: %s" % tpl("WithCats"))
+        save("WithCats", categories=" Anime,  Manga ,, ")
+        check(core(tpl("WithCats")) == {"cv2": True, "title": "{title}", "categories": ["Anime", "Manga"]},
+              "set again, trimmed, other keys kept: %s" % tpl("WithCats"))
+        save("NoTemplate", categories="")
+        check(tpl("NoTemplate") is None, "blank on a feed without template leaves it NULL")
+        save("NoTemplate", categories="News")
+        check(core(tpl("NoTemplate")) == {"categories": ["News"]}, "set on a feed without template")
+        save("Cv2Only")  # an old form without the field
+        check(core(tpl("Cv2Only")) == {"cv2": True}, "a form without the categories field leaves them alone")
+        save("StringCats", categories="News, Tech")
+        check(core(tpl("StringCats")) == {"categories": ["News", "Tech"]}, "comma-string filter saved as a list")
+
+        print("create")
+        check(create("New1", categories="") == 303, "create -> 303")
+        t1 = tpl("New1") or {}
+        check(t1.get("cv2") is True and t1.get("color") == 0x5865F2 and t1.get("title") == "{title}"
+              and "categories" not in t1, "new feed is a CV2 card with its colour: %s" % t1)
+        create("New2", categories="A, B")
+        check((tpl("New2") or {}).get("categories") == ["A", "B"], "new feed with a filter")
+
+        print("Log entries")
+        ev = events()
+        check(all(e["source"] == "panel" and e["actor_id"] == 1 and e["actor_name"] == "c" for e in ev),
+              "every entry is from the panel, with the logged-in admin")
+        check([e["kind"] for e in ev].count("feed_added") == 2, "both creates logged")
+        first = next(e for e in ev if e["kind"] == "feed_updated" and e["feed_name"] == "WithCats")
+        check("categories Anime, Manga → all" in first["message"], "clearing categories described")
+        n = len(ev)
+        save("WithCats", categories="Anime, Manga")  # same values as now
+        check(len(events()) == n, "a save that changes nothing writes no entry")
+        # An old form (or a forged post) that still sends removed fields.
+        save("WithCats", categories="Anime, Manga", channel_id="6",
+             webhook_url="https://discord.com/api/webhooks/9/TOPSECRET", username="Evil")
+        row = run("SELECT webhook_url, username FROM feeds WHERE name='WithCats'", fetch=True)[0]
+        check(row["webhook_url"] == HOOK and row["username"] == "Seeded",
+              "webhook URL and bot name can't be changed from the panel")
+        check(events()[-1]["message"] == "Changed channel → #manga-news (was #anime-news).",
+              "only the channel change is logged: %s" % events()[-1]["message"])
+        c.post(f"/guild/{GID}/feeds/{ids['Cv2Only']}/toggle", follow_redirects=False)
+        last = events()[-1]
+        check(last["kind"] == "feed_disabled" and last["feed_id"] == ids["Cv2Only"], "disable logged")
+        c.post(f"/guild/{GID}/feeds/{ids['Cv2Only']}/toggle", follow_redirects=False)
+        check(events()[-1]["kind"] == "feed_enabled", "enable logged")
+        c.post(f"/guild/{GID}/feeds/{ids['NoTemplate']}/delete", follow_redirects=False)
+        last = events()[-1]
+        check(last["kind"] == "feed_deleted" and last["feed_name"] == "NoTemplate" and last["feed_id"] is None,
+              "delete logged with the name kept")
+
+        print("colour: same input as the /feeds Edit modal")
+        run("INSERT INTO feeds (guild_id, name, feed_url, channel_id, embed_template) "
+            "VALUES ($1, 'TplColor', 'https://example.com/f', 5, $2::jsonb)",
+            GID, json.dumps({"cv2": True, "color": 0x123456}))
+        ids["TplColor"] = run("SELECT id FROM feeds WHERE name='TplColor'", fetch=True)[0]["id"]
+        check(f'id="color-{ids["TplColor"]}" name="color" value="123456"' in c.get(f"/guild/{GID}").text,
+              "a feed with only a template colour shows that colour")
+        save("TplColor", color="discordred")
+        check(col("TplColor") == 0xE74C3C and tpl("TplColor")["color"] == 0xE74C3C,
+              "a colour name sets the column and the template")
+        check(events()[-1]["message"] == "Changed colour → #E74C3C.", "colour change logged")
+        save("TplColor", color="214, 25, 33")
+        check(col("TplColor") == 0xD61921, "R, G, B accepted")
+        n = len(events())
+        r = c.post(f"/guild/{GID}/feeds/{ids['TplColor']}/update",
+                   data=form("Renamed", color="214. 25. 33"), follow_redirects=False)
+        names_now = [row["name"] for row in run("SELECT name FROM feeds", fetch=True)]
+        check(r.status_code == 303 and "Renamed" not in names_now and col("TplColor") == 0xD61921
+              and len(events()) == n, "an invalid colour saves nothing (not even the other fields)")
+        check("Invalid colour" in c.get(f"/guild/{GID}").text, "and says why")
+        save("TplColor", color="")
+        check(col("TplColor") == 0xD61921, "a blank colour keeps the current one")
+
+        print("crosspost: removed")
+        page = c.get(f"/guild/{GID}").text
+        check("crosspost" not in page.lower(), "no Crosspost checkbox or label on the page")
+        run("UPDATE feeds SET crosspost=true WHERE name='WithCats'")
+        check("crosspost" not in c.get(f"/guild/{GID}").text.lower(), "a leftover crosspost flag isn't shown")
+        n = len(events())
+        save("WithCats", categories="Anime, Manga", channel_id="6", crosspost="0")
+        check(crosspost("WithCats") is True and len(events()) == n,
+              "a stale crosspost field from an old form changes nothing and logs nothing")
+        create("New3", crosspost="1")
+        check(crosspost("New3") is False and "crosspost" not in events()[-1]["message"],
+              "creating with a stale crosspost field leaves it off")
+        run("UPDATE feeds SET crosspost=false WHERE name='WithCats'")
+
+        print("Videos: same setting as the /feeds Videos button")
+        run("INSERT INTO feeds (guild_id, name, feed_url, channel_id, embed_template) "
+            "VALUES ($1, 'NullTpl', 'https://example.com/f', 5, NULL)", GID)
+        ids["NullTpl"] = run("SELECT id FROM feeds WHERE name='NullTpl'", fetch=True)[0]["id"]
+        n_feeds = len(run("SELECT id FROM feeds", fetch=True))
+        page = c.get(f"/guild/{GID}").text
+        check(page.count('type="checkbox" name="video_followups"') == n_feeds + 1,
+              "a checkbox in each of %d edit forms + the create form" % n_feeds)
+        check(page.count('type="hidden" name="video_followups" value="0"') == n_feeds + 1,
+              "every form also sends 0, so unticking is saved")
+        check(page.count('name="video_followups" value="1" checked') == n_feeds + 1 and "Videos off" not in page,
+              "on by default, for existing feeds and in the create form")
+        before = tpl("WithCats")
+        save("WithCats", categories="Anime, Manga", channel_id="6", video_followups="0")
+        check(tpl("WithCats") == dict(before, video_followups=False), "unticked -> off, the rest kept")
+        check(events()[-1]["message"] == "Changed video follow-ups off.", "logged")
+        page = c.get(f"/guild/{GID}").text
+        check(page.count("🎬 Videos off") == 1 and page.count('name="video_followups" value="1" checked') == n_feeds,
+              "the box shows unticked and the feed's row says so")
+        n = len(events())
+        save("WithCats", categories="Anime, Manga", channel_id="6", video_followups="0")
+        check(len(events()) == n, "saving it off again writes no entry")
+        save("WithCats", categories="Anime, Manga", channel_id="6")  # an old form without the field
+        check(tpl("WithCats").get("video_followups") is False and len(events()) == n,
+              "a form without the field leaves it alone")
+        save("WithCats", categories="Anime, Manga", channel_id="6", video_followups=["0", "1"])
+        check(tpl("WithCats") == before, "ticked -> on: the key is removed")
+        check(events()[-1]["message"] == "Changed video follow-ups on.", "logged")
+        n = len(events())
+        save("NullTpl", color="", video_followups=["0", "1"])
+        check(tpl("NullTpl") is None and len(events()) == n, "on, on a feed without a template: stays NULL")
+        save("NullTpl", color="", video_followups="0")
+        check(tpl("NullTpl") == {"video_followups": False}, "off, on a feed without a template")
+        create("New6", categories="A", video_followups="0")
+        t6 = tpl("New6") or {}
+        check(t6.get("video_followups") is False and t6.get("cv2") is True, "create unticked: off")
+        check(events()[-1]["message"].endswith("(only categories: A; video follow-ups off)"),
+              "in the Log entry: %s" % events()[-1]["message"])
+        create("New7", video_followups=["0", "1"])
+        check("video_followups" not in (tpl("New7") or {}) and "video" not in events()[-1]["message"],
+              "create ticked: on, nothing extra stored or logged")
+        create("New8")
+        check("video_followups" not in (tpl("New8") or {}), "create from a form without the field: on")
+
+        print("templates stored as a JSON scalar")
+        # A JSON null, and a JSON string holding the object (the bot decodes
+        # both): saves must work and store the object the bot reads.
+        for name, raw in (("ScalarNull", json.dumps(None)),
+                          ("ScalarString", json.dumps(json.dumps({"cv2": True, "categories": ["A"]})))):
+            run("INSERT INTO feeds (guild_id, name, feed_url, channel_id, embed_template) "
+                "VALUES ($1, $2, 'https://example.com/f', 5, $3::jsonb)", GID, name, raw)
+            ids[name] = run("SELECT id FROM feeds WHERE name=$1", name, fetch=True)[0]["id"]
+        page = c.get(f"/guild/{GID}").text
+        check("🏷️ A<" in page.replace("</p>", "<"), "the string-held template's filter is shown, like the bot reads it")
+        check(save("ScalarNull", categories="", video_followups=["0", "1"]) == 303,
+              "a JSON null template: the save works (no 'cannot delete from scalar')")
+        check(core(tpl("ScalarNull")) == {}, "and is stored as an object: %s" % tpl("ScalarNull"))
+        check(save("ScalarString", categories="A", video_followups="0") == 303,
+              "a string-held template: the save works")
+        check(core(tpl("ScalarString")) == {"cv2": True, "categories": ["A"], "video_followups": False},
+              "and is stored as the object it held, with the change: %s" % tpl("ScalarString"))
+
+        print("helpers")
+        check(m.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False
+              and m.feed_videos_on({"embed_template": None}) is True
+              and m.feed_videos_on({"embed_template": "not json"}) is True, "feed_videos_on")
+        check(m.feed_categories({"embed_template": '{"categories": ["X", " Y "]}'}) == ["X", "Y"], "json text")
+        check(m.feed_categories({"embed_template": json.dumps(json.dumps({"categories": ["Z"]}))}) == ["Z"],
+              "a JSON string holding the object")
+        check(m.feed_categories({"embed_template": None}) == [] and
+              m.feed_categories({"embed_template": "not json"}) == [], "no template, bad json")
+finally:
+    api.shutdown()
+    asyncio.run(admin_sql(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)'))
+
+print(f"\nALL PASSED ({ok_count} checks)")

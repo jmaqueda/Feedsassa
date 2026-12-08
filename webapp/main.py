@@ -144,9 +144,14 @@ DEFAULT_FEED_COLOR = 0x3498DB  # the bot's default card colour
 
 
 def _template_of(feed: dict) -> dict:
-    """A feed row's embed_template as a dict (asyncpg returns jsonb as text)."""
+    """A feed row's embed_template as a dict (asyncpg returns jsonb as text).
+    Read like the bot reads it (db.models.Feed + FeedCog._feed_to_dict): a
+    template stored as a JSON string holding the object is decoded too, and
+    anything that isn't an object counts as no template."""
     tpl = feed.get("embed_template")
-    if isinstance(tpl, str):
+    for _ in range(2):
+        if not isinstance(tpl, str):
+            break
         try:
             tpl = json.loads(tpl)
         except ValueError:
@@ -726,8 +731,9 @@ async def feed_update(
         return _back_with_notice(request, guild_id, _bad_color_text(color))
     async with pool.acquire() as conn:
         old = await conn.fetchrow(
-            "SELECT name, feed_url, channel_id, avatar_url, color, "
-            "embed_template FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
+            "SELECT name, feed_url, channel_id, avatar_url, color, embed_template, "
+            "jsonb_typeof(embed_template) AS template_kind "
+            "FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
     if not old:
         raise HTTPException(status_code=404, detail="Feed not found")
     channels = await _guild_channels(guild_id)
@@ -742,6 +748,14 @@ async def feed_update(
            "videos": videos}
     async with pool.acquire() as conn:
         async with conn.transaction():
+            if old["template_kind"] not in (None, "object"):
+                # A template stored as a JSON scalar (null, or a string holding
+                # the object) breaks the key updates below ("cannot delete
+                # from scalar"): store it as the object the bot reads it as.
+                await conn.execute(
+                    "UPDATE feeds SET embed_template = $1::jsonb WHERE id=$2 AND guild_id=$3",
+                    json.dumps(_template_of(dict(old))), feed_id, guild_id,
+                )
             await conn.execute(
                 """UPDATE feeds SET name=$1, feed_url=$2, channel_id=$3,
                    avatar_url=$4, color=COALESCE($5, color),

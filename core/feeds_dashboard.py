@@ -196,6 +196,16 @@ def _feed_categories(feed: dict) -> List[str]:
     return [str(c).strip() for c in raw if str(c).strip()]
 
 
+async def _stored_template(cog, guild_id: int, feed: dict) -> dict:
+    """A copy of the feed's embed_template as stored now, to change and write
+    back whole. The feed dict a /feeds view holds can be older (the view keeps
+    the dict it was drawn with, and the cog's cache refreshes once per poll):
+    starting from it would undo a change made in the web panel meanwhile."""
+    fresh = await cog.get_feed_fresh(guild_id, feed["name"])
+    tpl = (fresh or feed).get("embed_template")
+    return dict(tpl) if isinstance(tpl, dict) else {}
+
+
 class _CategoriesModal(discord.ui.Modal):
     def __init__(self, cog, feed: dict):
         super().__init__(title=f"Categories: {feed['name']}"[:45])
@@ -213,7 +223,7 @@ class _CategoriesModal(discord.ui.Modal):
             await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
             return
         cats = [c.strip() for c in self.cats_field.value.split(",") if c.strip()]
-        tpl = dict(self.feed.get("embed_template") or {})
+        tpl = await _stored_template(self.cog, interaction.guild.id, self.feed)
         if cats:
             tpl["categories"] = cats
         else:
@@ -255,8 +265,8 @@ class _VideosButton(discord.ui.Button):
         if not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
             return
-        turn_on = not followups_on(self.feed.get("embed_template"))
-        tpl = dict(self.feed.get("embed_template") or {})
+        turn_on = not followups_on(self.feed.get("embed_template"))  # what the button offered
+        tpl = await _stored_template(self.cog, interaction.guild.id, self.feed)
         if turn_on:
             tpl.pop(FOLLOWUPS_KEY, None)
         else:
@@ -434,8 +444,8 @@ class _EditModal(discord.ui.Modal):
 
         tpl = _build_embed_template(self.name_field.value, _normalize_feed_url(self.url_field.value), color_hex)
         # Rebuilding the template must not drop settings stored alongside it
-        # (CV2 posting flag, category filter, Videos setting).
-        old_tpl = self.feed.get("embed_template") or {}
+        # (CV2 posting flag, category filter, Videos setting), as stored now.
+        old_tpl = await _stored_template(self.cog, interaction.guild.id, self.feed)
         for key in ("cv2", "categories", FOLLOWUPS_KEY):
             if key in old_tpl:
                 tpl[key] = old_tpl[key]
