@@ -211,6 +211,13 @@ done
 image: it runs in the webapp image against a throwaway PostgreSQL, where it
 creates and drops its own database (the commands are at the top of the file).
 
+GitHub Actions runs the same tests on every push and pull request
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)): it builds both
+images, runs every test in the bot image, then runs `tests/test_panel_feeds.py`
+in the webapp image against a PostgreSQL 16 service container, and fails if
+any test fails or the panel test skips. It uses dummy values only, no
+repository secrets.
+
 ## Credits and license
 
 Feedsassa is based on [Tausendsassa](https://github.com/spa1teN/Tausendsassa) by

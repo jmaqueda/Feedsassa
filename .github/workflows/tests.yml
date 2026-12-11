@@ -1,0 +1,99 @@
+# Runs every test in tests/ on each push and pull request, the way README's
+# Tests section runs them by hand: all of them in the bot image, then the panel
+# test in the webapp image against a throwaway PostgreSQL. Every value below is
+# a dummy, so the workflow needs no repository secrets.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        # bash -eo pipefail: a failing command before a pipe fails the step.
+        shell: bash
+
+    services:
+      # For tests/test_panel_feeds.py, which creates and drops its own database.
+      # pg_isready over TCP: the entrypoint's first-run server listens on the
+      # socket only, so this passes once the real server is up.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Same build context and Dockerfiles as docker-compose.yml. Layers are
+      # kept in the GitHub Actions cache, one scope per image.
+      - name: Build the bot image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          tags: tausendsassa-bot
+          load: true
+          cache-from: type=gha,scope=bot
+          cache-to: type=gha,mode=max,scope=bot
+
+      - name: Build the webapp image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.webapp
+          tags: tausendsassa-webapp
+          load: true
+          cache-from: type=gha,scope=webapp
+          cache-to: type=gha,mode=max,scope=webapp
+
+      # Runs every test, then fails if any of them failed. test_panel_feeds.py
+      # prints SKIPPED here; the next step runs it.
+      - name: Tests (bot image)
+        run: |
+          failed=()
+          for t in tests/test_*.py; do
+            echo "::group::$t"
+            if ! docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src \
+                -e DISCORD_TOKEN=dummy.dummy.dummy -e DB_PASSWORD=x \
+                tausendsassa-bot python "$t" /src; then
+              failed+=("$t")
+            fi
+            echo "::endgroup::"
+          done
+          for t in "${failed[@]}"; do
+            echo "::error file=$t::$t failed"
+          done
+          if (( ${#failed[@]} )); then
+            exit 1
+          fi
+
+      # On the service container's network, where the database answers as
+      # "postgres". The test prints SKIPPED and exits 0 when it can't reach a
+      # database, so the step also requires its ALL PASSED line.
+      - name: Panel test (webapp image, PostgreSQL)
+        env:
+          PG_NETWORK: ${{ job.services.postgres.network }}
+        run: |
+          docker run --rm --network "$PG_NETWORK" -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src \
+            -e PANEL_TEST_DB_HOST=postgres -e PANEL_TEST_DB_USER=postgres -e PANEL_TEST_DB_PASSWORD=test \
+            tausendsassa-webapp python tests/test_panel_feeds.py /src | tee "$RUNNER_TEMP/panel.log"
+          if ! grep -q '^ALL PASSED' "$RUNNER_TEMP/panel.log"; then
+            echo "::error file=tests/test_panel_feeds.py::the panel test didn't run"
+            exit 1
+          fi
