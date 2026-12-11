@@ -41,6 +41,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 # The bot's colour parser, copied into the webapp image (Dockerfile.webapp).
 from core.colors import ColorUtil, get_discord_embed_color
+# SUPPORT_SERVER_URL's check, shared with the bot (also copied into the image).
+from core import support_link
 
 load_dotenv()
 
@@ -251,6 +253,10 @@ templates.env.globals["color_names_json"] = json.dumps(
 templates.env.globals["guild_icon_url"] = guild_icon_url
 templates.env.globals["user_avatar_url"] = user_avatar_url
 templates.env.globals["now"] = __import__("datetime").datetime.utcnow
+# The bot's support server, linked in the footer (unset or invalid: no link).
+if support_link.is_invalid(os.getenv("SUPPORT_SERVER_URL")):
+    log.warning(support_link.WARNING + ": no Support server link in the footer")
+templates.env.globals["support_server_url"] = support_link.from_env()
 
 
 def _static_version(name: str) -> str:

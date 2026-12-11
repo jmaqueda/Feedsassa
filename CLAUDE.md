@@ -38,6 +38,8 @@ core/status_reporter.py   data/status.json health snapshot (gateway, counters,
                        recent warnings); nothing reads it, `cat` it to check
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
                        into the webapp image
+core/support_link.py   SUPPORT_SERVER_URL check (Discord invites only); also
+                       copied into the webapp image
 db/schema.sql          fresh-install schema (9 tables)
 db/migrations/         001 drop removed-feature tables (optional), 002 bot_events,
                        003 UNIQUE (guild_id, guid) on posted_entries,
@@ -315,6 +317,13 @@ the bot runs. `LOG_LEVEL=DEBUG` turns on debug logs for the bot's own loggers
 (`tausendsassa.*`, `core.*`) and the panel's `webapp` logger; discord.py,
 aiohttp and uvicorn stay as they are. Logs never contain tokens, cookies,
 webhook URLs or the IDs of anonymous feedback senders.
+`SUPPORT_SERVER_URL` (optional) is an invite to the bot's support server: a
+"Support server" link button in `/help` and a link in the panel's footer
+(`base.html`). Only `https://discord.gg/<code>` or
+`https://discord.com/invite/<code>` with nothing after the code
+(`core/support_link.py`, also copied into the webapp image); anything else is
+ignored with a warning (the bot warns once per value). `/help`'s buttons go in
+rows of at most 5 (`cogs.help.ROW_LIMIT`).
 `WEBAPP_PORT` (default 8081) is the panel's port on `127.0.0.1`;
 `COMPOSE_PROFILES=tunnel` plus `CLOUDFLARE_TUNNEL_TOKEN` starts the cloudflared
 container (route the hostname to `http://webapp:8081`).
@@ -361,9 +370,12 @@ for server installs and server channels only, not User Install or DMs),
 removed from a previous owner server; the bot API's server list),
 `test_owner_alerts.py` (join/leave alerts: the message, no mentions, unset,
 refused channels, failed sends, the startup check, real GUILD_CREATE /
-GUILD_DELETE payloads through discord.py).
+GUILD_DELETE payloads through discord.py),
+`test_help.py` (/help's link buttons: Support server only for a valid
+SUPPORT_SERVER_URL, one warning per invalid value, at most 5 per row).
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
-entries, scalar templates, Post latest, the owner's server list) runs in the webapp image against a Postgres it can
+entries, scalar templates, Post latest, the owner's server list, the footer's
+Support server link) runs in the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
 with Starlette's TestClient, a session cookie signed with

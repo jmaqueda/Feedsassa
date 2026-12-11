@@ -11,6 +11,9 @@ log = logging.getLogger("tausendsassa.help")
 # Source code of this fork (Feedsassa, based on spa1teN/Tausendsassa).
 GITHUB_URL = "https://github.com/jmaqueda/Feedsassa"
 
+# Most buttons Discord allows in one action row.
+ROW_LIMIT = 5
+
 def build_help_view(help_content: str) -> discord.ui.LayoutView:
     """Components-V2 help card: title, the commands.md body, and link buttons.
 
@@ -24,13 +27,18 @@ def build_help_view(help_content: str) -> discord.ui.LayoutView:
     for i in range(0, len(help_content), 3900):
         container.add_item(discord.ui.TextDisplay(help_content[i:i + 3900]))
     container.add_item(discord.ui.Separator())
-    row = discord.ui.ActionRow()
-    # Plain label: the upstream button used a custom emoji owned by the
-    # original bot's application, which this bot can't rely on.
-    row.add_item(discord.ui.Button(label="GitHub", style=discord.ButtonStyle.link, url=GITHUB_URL))
+    buttons = [
+        # Plain label: the upstream button used a custom emoji owned by the
+        # original bot's application, which this bot can't rely on.
+        discord.ui.Button(label="GitHub", style=discord.ButtonStyle.link, url=GITHUB_URL),
+    ]
     if bot_config.webapp_url:
-        row.add_item(discord.ui.Button(label="Webapp", emoji="🌐",
-                                       style=discord.ButtonStyle.link, url=bot_config.webapp_url))
+        buttons.append(discord.ui.Button(label="Webapp", emoji="🌐",
+                                         style=discord.ButtonStyle.link, url=bot_config.webapp_url))
+    support_url = bot_config.support_server_url
+    if support_url:
+        buttons.append(discord.ui.Button(label="Support server", emoji="🛟",
+                                         style=discord.ButtonStyle.link, url=support_url))
     fb_btn = discord.ui.Button(label="Feedback", emoji="💬",
                                style=discord.ButtonStyle.secondary,
                                custom_id="help_feedback_btn")
@@ -45,8 +53,10 @@ def build_help_view(help_content: str) -> discord.ui.LayoutView:
         await interaction.response.send_message(view=view, ephemeral=True)
 
     fb_btn.callback = _feedback_callback
-    row.add_item(fb_btn)
-    container.add_item(row)
+    buttons.append(fb_btn)
+    # Discord allows at most 5 buttons in a row: start a new row after that.
+    for i in range(0, len(buttons), ROW_LIMIT):
+        container.add_item(discord.ui.ActionRow(*buttons[i:i + ROW_LIMIT]))
     view.add_item(container)
     return view
 

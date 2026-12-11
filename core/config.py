@@ -3,7 +3,12 @@ import os
 from typing import Dict, Optional
 import logging
 
+from core import support_link
+
 log = logging.getLogger("tausendsassa.config")
+
+# Invalid SUPPORT_SERVER_URL values already warned about.
+_warned_support_urls = set()
 
 class BotConfig:
     """Centralized configuration management for the bot"""
@@ -21,6 +26,20 @@ class BotConfig:
         """Base URL of the web panel, used to generate Explore button links."""
         url = os.getenv("WEBAPP_URL", "")
         return url.rstrip("/") if url else None
+
+    @property
+    def support_server_url(self) -> Optional[str]:
+        """Invite to the bot's support server, for the "Support server" button
+        in /help. Only https Discord invites (discord.gg/... or
+        discord.com/invite/...); anything else is ignored with a warning (once
+        per value, since /help reads it on every use)."""
+        value = os.getenv("SUPPORT_SERVER_URL", "")
+        if support_link.is_invalid(value):
+            if value not in _warned_support_urls:
+                _warned_support_urls.add(value)
+                log.warning(support_link.WARNING + ": no Support server button in /help")
+            return None
+        return support_link.checked_invite(value)
 
     @property
     def discord_client_id(self) -> Optional[str]:
@@ -148,6 +167,7 @@ class BotConfig:
         log.info(f"  Owner server (/servers): {self.owner_guild_id or 'not set'}")
         log.info(f"  Owner alerts channel (joins, leaves): {self.owner_alert_channel_id or 'not set'}")
         log.info(f"  Bot API secret: {'set' if self.bot_api_secret else 'NOT SET (the web panel is refused)'}")
+        log.info(f"  Support server (/help): {self.support_server_url or 'not set'}")
         log.info(f"  Log Level: {self.log_level}")
         log.info(f"  RSS Poll Interval: {self.poll_interval_minutes} minutes")
         log.info(f"  RSS Max Post Age: {self.max_post_age_seconds} seconds")

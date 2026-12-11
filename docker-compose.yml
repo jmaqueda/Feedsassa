@@ -65,6 +65,8 @@ services:
       - RSS_FAILURE_THRESHOLD=${RSS_FAILURE_THRESHOLD:-3}
       # Web Panel link shown by /help (optional)
       - WEBAPP_URL=${WEBAPP_URL}
+      # Support server invite shown by /help (optional)
+      - SUPPORT_SERVER_URL=${SUPPORT_SERVER_URL:-}
       # HTTP Configuration
       - HTTP_TIMEOUT=${HTTP_TIMEOUT:-30}
       # Cookies
@@ -106,6 +108,8 @@ services:
       - LEGAL_CONTACT=${LEGAL_CONTACT:-}
       - LEGAL_LOCATION=${LEGAL_LOCATION:-}
       - LEGAL_BACKUPS=${LEGAL_BACKUPS:-}
+      # Support server link in the footer (optional)
+      - SUPPORT_SERVER_URL=${SUPPORT_SERVER_URL:-}
     # Localhost only: the panel is reached through the Cloudflare Tunnel (or a
     # reverse proxy). Published ports bypass UFW, so never bind 0.0.0.0 here.
     ports:

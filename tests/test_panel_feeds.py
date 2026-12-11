@@ -173,7 +173,8 @@ try:
     os.environ.update(DB_HOST=SERVER["host"], DB_PORT=str(SERVER["port"]), DB_USER=SERVER["user"],
                       DB_PASSWORD=SERVER["password"], DB_NAME=DB_NAME,
                       WEBAPP_SECRET_KEY="panel-test-secret", WEBAPP_BASE_URL="http://localhost:8081",
-                      BOT_API_BASE=f"http://127.0.0.1:{api.server_address[1]}", LOG_LEVEL="WARNING")
+                      BOT_API_BASE=f"http://127.0.0.1:{api.server_address[1]}", LOG_LEVEL="WARNING",
+                      SUPPORT_SERVER_URL="https://discord.gg/feedsassa")
     import webapp.main as m
 
     def core(t):
@@ -585,6 +586,20 @@ try:
         check(f'href="/static/tailwind.css?v={expected}"' in c.get("/guilds").text,
               "?v= is the file's hash, so browsers fetch the new one after an update")
         check(c.get(f"/static/tailwind.css?v={expected}").status_code == 200, "the URL serves the file")
+
+        print("footer: the support server link")
+        link = '<a href="https://discord.gg/feedsassa" target="_blank" rel="noopener"'
+        check(m.templates.env.globals["support_server_url"] == "https://discord.gg/feedsassa",
+              "read from SUPPORT_SERVER_URL")
+        for path in ("/privacy", "/terms", "/guilds"):
+            page = c.get(path).text
+            check(link in page and ">Support server</a>" in page, "set: linked on " + path)
+        m.templates.env.globals["support_server_url"] = None
+        try:
+            page = c.get("/privacy").text
+            check("Support server" not in page and "discord.gg" not in page, "unset: no link")
+        finally:
+            m.templates.env.globals["support_server_url"] = "https://discord.gg/feedsassa"
 
         print("session key: never the public placeholder")
         for what, value in (("the .env.example placeholder", "your_random_secret_key_here"),

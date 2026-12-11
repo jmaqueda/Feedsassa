@@ -17,8 +17,9 @@ RUN pip install --no-cache-dir -r requirements.webapp.txt
 
 COPY webapp/ ./webapp/
 # The bot's colour parser (no dependencies), so feed colours accept the same
-# names / RGB / hex as the /feeds Edit modal.
-COPY core/__init__.py core/colors.py ./core/
+# names / RGB / hex as the /feeds Edit modal; and the SUPPORT_SERVER_URL check,
+# for the footer's Support server link.
+COPY core/__init__.py core/colors.py core/support_link.py ./core/
 
 # Tailwind's standalone CLI for this machine's architecture (x86-64 or ARM64
 # servers such as a Raspberry Pi or Oracle Ampere); -f fails the build on a

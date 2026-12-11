@@ -53,14 +53,14 @@ and the bot's messages still use the original name.
 |---|---|---|
 | `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, videos, channel, enable/disable, post latest, remove |
 | `/feedback` | Everyone | Send feedback to the server admins and the bot owner |
-| `/help` | Everyone | Command list, with links to the source and the web panel |
+| `/help` | Everyone | Command list, with links to the source, the web panel and the support server |
 | `/servers` | Bot owner | How many servers the bot is in, with each one's members and feeds. Only in your own server (`OWNER_GUILD_ID`), hidden there from members without Administrator, and it answers only `BOT_OWNER_ID`. To hide it from other admins too, allow only yourself in Server Settings → Integrations → the bot → `/servers`. The web panel shows you the same list on its server page. |
 
 ## Changes from Tausendsassa
 
 - **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called. Crosspost (publishing a feed's posts in an announcement channel) is gone too: no feed used it, it stopped working after every bot restart, and it needed the Manage Messages permission.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
-- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, the bot owner's list of the servers the bot is in (`/servers` and the panel) and a message to them when the bot joins or leaves a server, and debug logging (`LOG_LEVEL=DEBUG`).
+- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, the bot owner's list of the servers the bot is in (`/servers` and the panel) and a message to them when the bot joins or leaves a server, a Support server link (`/help` and the panel's footer), and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
   - Feed card Feedback buttons work after a restart.
   - Feeds that fail with HTTP errors count as failing.
@@ -147,6 +147,7 @@ Set the variables below; everything else in `.env.example` can stay as it is.
 | `BOT_API_SECRET` | Bot, panel | Another value made the same way. The panel sends it to the bot's internal API, which refuses every request without it (and all of them while it's unset) |
 | `WEBAPP_BASE_URL` | Panel | Public URL of the panel, default `http://localhost:8081` |
 | `WEBAPP_URL` | Optional | Shows a "Webapp" button in `/help` |
+| `SUPPORT_SERVER_URL` | Optional | Invite to your support server (`https://discord.gg/...` or `https://discord.com/invite/...`, nothing else): a "Support server" button in `/help` and a link in the panel's footer. Any other value is ignored with a warning in the logs |
 | `WEBAPP_PORT` | Optional | Panel port on `127.0.0.1`, default 8081 (change `WEBAPP_BASE_URL` to match locally) |
 | `COMPOSE_PROFILES`, `CLOUDFLARE_TUNNEL_TOKEN` | Optional | `tunnel` plus a tunnel token publishes the panel through Cloudflare (see [DEPLOY.md](DEPLOY.md)) |
 | `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs (bot and web panel) |

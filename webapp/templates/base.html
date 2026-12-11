@@ -82,6 +82,10 @@
       <a href="/privacy" class="hover:text-text-2 transition-colors">Privacy Policy</a>
       <span>·</span>
       <a href="/terms" class="hover:text-text-2 transition-colors">Terms of Service</a>
+      {% if support_server_url %}
+      <span>·</span>
+      <a href="{{ support_server_url }}" target="_blank" rel="noopener" class="hover:text-text-2 transition-colors">Support server</a>
+      {% endif %}
     </div>
     <div class="text-xs text-muted">
       {# Donations go to the original creator, not to this fork. #}
