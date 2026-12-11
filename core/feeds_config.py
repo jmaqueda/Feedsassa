@@ -5,6 +5,12 @@ from core.config import config
 # Configuration constants (now using centralized config)
 POLL_INTERVAL_MINUTES = config.poll_interval_minutes
 FAILURE_THRESHOLD = config.failure_threshold
+# A new entry that a poll couldn't post is offered again at the next poll, at
+# most this many times (FeedCog._retry_unsent). Every poll that posts nothing
+# counts toward turning the feed off (FAILURE_THRESHOLD in a row), so this
+# stays below that: an entry that can never be posted fails at most
+# FAILURE_THRESHOLD - 1 polls, and can't turn its feed off by itself.
+POST_RETRIES = max(0, FAILURE_THRESHOLD - 2)
 
 def is_bluesky_feed_url(url: str) -> bool:
     """Check if the given URL is a Bluesky profile feed"""

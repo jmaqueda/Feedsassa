@@ -89,6 +89,14 @@ project label) and build cache older than a week after each update.
   `feeds.failure_count`. Fetch failures never turn a feed off; 3 consecutive
   *delivery* failures (no Manage Webhooks, nothing posted, channel missing
   during an outage) set `enabled = false` (`FeedCog._record_delivery_failure`).
+  A new entry a poll couldn't post (post failed, or channel unusable) is
+  offered again at the next poll: `FeedCog._retry_unsent` forgets the record
+  `extract_new_embeds` wrote before posting (`forget_unposted_entry`), unless
+  the poster set `_sent` (its message is out, even if storing it failed). At
+  most `feeds_config.POST_RETRIES` (FAILURE_THRESHOLD − 2 = 1) times per
+  server and entry, counted in memory for a day, so one entry alone can't turn
+  its feed off; then the record stays and the Log says "Gave up on …"
+  (`post_failed`, warning). Edits aren't retried.
   A deleted channel turns its feeds off at once: `on_guild_channel_delete`
   (reads the database, since the panel may have moved a feed since the last
   poll), or the first poll with new entries if it happened while the bot was
@@ -253,6 +261,8 @@ Videos setting and its /feeds button),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, deleted channels, feed alerts and owner DMs), `test_preview.py` (/feeds preview webhook), `test_post_latest.py` (Post
 latest: /feeds button, bot API route, what's posted and what's refused),
+`test_retry.py` (the real poll loop retries a new entry whose post failed, up
+to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
 `test_security.py` (server boundaries, startup checks), `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads

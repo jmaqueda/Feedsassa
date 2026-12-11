@@ -231,8 +231,9 @@ async def main():
                                       get_channel=chans.get, get_guild=servers.get,
                                       get_user={42: the_owner}.get))
         bind(stub, "_feed_to_dict", "_turn_off_feed", "_turn_off_for_deleted_channel",
-             "_record_delivery_failure", "_channel_deleted", "_delivery_channel")
-        stub._feeds_cache = {}
+             "_record_delivery_failure", "_channel_deleted", "_delivery_channel",
+             "_deliver", "_retry_unsent")
+        stub._feeds_cache, stub._post_retries = {}, {}
         for r in cached_rows:
             stub._feeds_cache.setdefault(r.guild_id, []).append(stub._feed_to_dict(r))
         return stub, order, events, alerts

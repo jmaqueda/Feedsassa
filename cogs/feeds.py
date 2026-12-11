@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import time
 from datetime import datetime
 from typing import Any, Dict, Optional, List
 import json
@@ -14,12 +15,15 @@ from discord.ext import commands, tasks
 
 from core import feeds_rss as rss
 from core.feeds_config import (
-    POLL_INTERVAL_MINUTES, FAILURE_THRESHOLD,
+    POLL_INTERVAL_MINUTES, FAILURE_THRESHOLD, POST_RETRIES,
 )
 from core import feed_events
 from core import feeds_cv2
 from core import feeds_video
 from discord.webhook.async_ import _WebhookState
+
+# How long FeedCog._post_retries remembers an entry offered again (seconds).
+_RETRIES_KEPT_FOR = 24 * 60 * 60
 
 
 def _guild_id_of(channel) -> Optional[int]:
@@ -56,6 +60,9 @@ class FeedCog(commands.Cog):
         # (guild_id, feed name) of manual "post the latest entry" requests running
         # now, so a double click doesn't post it twice.
         self._posting_latest: set = set()
+        # (guild_id, guid) of new entries a poll couldn't post and offered again
+        # -> (times offered again, time.monotonic() of the last); see _retry_unsent.
+        self._post_retries: Dict[tuple, tuple] = {}
 
         # Health stats per feed
         self.stats: Dict[int, Dict[str, dict]] = {}  # guild_id -> feed_name -> stats
@@ -904,7 +911,10 @@ class FeedCog(commands.Cog):
         return {"ok": True, "title": title, "message": f"Posted “{title}” in #{channel.name}{how}."}
 
     async def _post_embeds(self, guild_id: int, feed_cfg: dict, channel, embeds: list) -> tuple:
-        """Post/update a guild's embeds for one feed. Returns (posts, updates)."""
+        """Post/update a guild's embeds for one feed. Returns (posts, updates).
+        An entry whose message went out gets `_sent` in its dict, even if
+        storing the message failed after that (the poller's _retry_unsent
+        offers the others again)."""
         posts_made = 0
         updates_made = 0
         name = feed_cfg.get("name")
@@ -959,6 +969,7 @@ class FeedCog(commands.Cog):
                     msg = await self._post_via_bot_single(channel, embed, feed_cfg, name)
 
                 if msg:
+                    e["_sent"] = True  # out: never offered again, even if the next line fails
                     await rss.mark_entry_posted(guild_id, guid, msg.id, channel.id, self.bot.db, feed_id=feed_cfg.get("id"), entry_link=entry_link)
                     posts_made += 1
 
@@ -988,7 +999,8 @@ class FeedCog(commands.Cog):
         and sends it with the webhook's `view=` parameter (supported in
         discord.py 2.7.1+). Per-feed username/avatar are preserved.
 
-        Returns (posts_made, updates_made).
+        Returns (posts_made, updates_made). An entry whose message went out
+        gets `_sent` in its dict, as in _post_embeds.
         """
         posts_made = 0
         updates_made = 0
@@ -1121,6 +1133,7 @@ class FeedCog(commands.Cog):
                         kwargs["files"] = files
                     msg = await channel.send(**kwargs)
                 if msg:
+                    e["_sent"] = True  # out: never offered again, even if the next line fails
                     await rss.mark_entry_posted(
                         guild_id, guid, msg.id, channel.id,
                         self.bot.db, feed_id=feed_cfg.get("id"),
@@ -1205,6 +1218,7 @@ class FeedCog(commands.Cog):
         else:
             msg = await channel.send(content=video_url)
         if msg:
+            entry["_sent"] = True  # out (see _post_embeds)
             await rss.mark_entry_posted(guild_id, guid, msg.id, channel.id,
                                         self.bot.db, feed_id=feed_cfg.get("id"),
                                         entry_link=entry.get("entry_link"),
@@ -1257,46 +1271,98 @@ class FeedCog(commands.Cog):
                 self.log.error(f"Feed URL polling error: {res}")
                 continue
             for guild_id, feed_cfg, embeds in res:
-                if not embeds or not feed_cfg.get("enabled", True):
-                    continue  # (turned off during this cycle, e.g. its channel was deleted)
-                channel, problem = self._delivery_channel(guild_id, feed_cfg)
-                if channel is None:
-                    self.log.warning("Feed '%s' (guild %s) not delivered: %s",
-                                     feed_cfg.get("name"), guild_id, problem)
-                    if self._channel_deleted(guild_id, feed_cfg):
-                        # Deleted while the bot was offline (on_guild_channel_delete
-                        # handles the rest): off now, as if it had seen it happen.
-                        if await self._turn_off_for_deleted_channel(guild_id, feed_cfg, alert=False):
-                            deleted_off.setdefault((guild_id, feed_cfg.get("channel_id")), []).append(feed_cfg)
-                    else:
-                        await self._record_delivery_failure(guild_id, feed_cfg, problem)
+                if not embeds:
                     continue
-                if feed_cfg.get("cv2"):
-                    p, u = await self._post_cv2(guild_id, feed_cfg, channel, embeds)
-                else:
-                    p, u = await self._post_embeds(guild_id, feed_cfg, channel, embeds)
-                posts_made += p
-                updates_made += u
-                # A cycle counts as a delivery failure when nothing got through,
-                # or when the channel forbids webhooks (the feed can never post
-                # with its intended webhook and the operator can't fix it).
-                # Skip feeds evicted out-of-band during posting (stats entry gone).
-                if channel.id in self._webhook_denied or p + u == 0:
-                    if feed_cfg.get("name") in self.stats.get(guild_id, {}):
-                        reason = (f"the bot can't create a webhook in #{channel.name} "
-                                  f"(it needs the Manage Webhooks permission there)"
-                                  if channel.id in self._webhook_denied else
-                                  "none of the new entries could be posted (see the errors above)")
-                        await self._record_delivery_failure(guild_id, feed_cfg, reason)
-                else:
-                    await self._reset_delivery_failures(guild_id, feed_cfg)
+                if feed_cfg.get("enabled", True):  # (not turned off during this cycle, e.g. its channel deleted)
+                    p, u = await self._deliver(guild_id, feed_cfg, embeds, deleted_off)
+                    posts_made += p
+                    updates_made += u
+                await self._retry_unsent(guild_id, feed_cfg, embeds)
 
         for (guild_id, channel_id), feeds in deleted_off.items():
             await self._alert_deleted_channel(guild_id, feeds, f"(ID {channel_id})")
 
+        # An entry that wasn't offered again for a day (gone from the feed, or
+        # too old now) won't come back: forget its count.
+        oldest = time.monotonic() - _RETRIES_KEPT_FOR
+        self._post_retries = {k: v for k, v in self._post_retries.items() if v[1] >= oldest}
+
         if posts_made > 0 or updates_made > 0:
             self.log.info(f"Completed: {posts_made} new posts, {updates_made} updates")
         self.log.debug("Poll cycle done in %.1fs", asyncio.get_running_loop().time() - started)
+
+    async def _deliver(self, guild_id: int, feed_cfg: dict, embeds: list, deleted_off: dict) -> tuple:
+        """Post one feed's entries of this poll in its channel and keep its
+        failed-delivery streak. Returns (posts, updates). A feed whose channel
+        was deleted while the bot was offline is turned off and added to
+        `deleted_off` ((guild_id, channel_id) -> feeds), for one alert per channel."""
+        channel, problem = self._delivery_channel(guild_id, feed_cfg)
+        if channel is None:
+            self.log.warning("Feed '%s' (guild %s) not delivered: %s",
+                             feed_cfg.get("name"), guild_id, problem)
+            if self._channel_deleted(guild_id, feed_cfg):
+                # Deleted while the bot was offline (on_guild_channel_delete
+                # handles the rest): off now, as if it had seen it happen.
+                if await self._turn_off_for_deleted_channel(guild_id, feed_cfg, alert=False):
+                    deleted_off.setdefault((guild_id, feed_cfg.get("channel_id")), []).append(feed_cfg)
+            else:
+                await self._record_delivery_failure(guild_id, feed_cfg, problem)
+            return 0, 0
+        if feed_cfg.get("cv2"):
+            p, u = await self._post_cv2(guild_id, feed_cfg, channel, embeds)
+        else:
+            p, u = await self._post_embeds(guild_id, feed_cfg, channel, embeds)
+        # A cycle counts as a delivery failure when nothing got through,
+        # or when the channel forbids webhooks (the feed can never post
+        # with its intended webhook and the operator can't fix it).
+        # Skip feeds evicted out-of-band during posting (stats entry gone).
+        if channel.id in self._webhook_denied or p + u == 0:
+            if feed_cfg.get("name") in self.stats.get(guild_id, {}):
+                reason = (f"the bot can't create a webhook in #{channel.name} "
+                          f"(it needs the Manage Webhooks permission there)"
+                          if channel.id in self._webhook_denied else
+                          "none of the new entries could be posted (see the errors above)")
+                await self._record_delivery_failure(guild_id, feed_cfg, reason)
+        else:
+            await self._reset_delivery_failures(guild_id, feed_cfg)
+        return p, u
+
+    async def _retry_unsent(self, guild_id: int, feed_cfg: dict, embeds: list) -> None:
+        """Offer this poll's new entries that didn't get out (the post failed,
+        or the channel couldn't be used) again at the next poll, by forgetting
+        the record extract_new_embeds wrote before posting them: a Discord
+        error then delays an entry instead of losing it. At most POST_RETRIES
+        times per entry, so one that can never be posted (a broken card)
+        doesn't fail every poll; after that its record stays and the Log says
+        it was given up. Edits, and entries whose message went out (`_sent`,
+        even if storing it failed), aren't offered again. Never raises."""
+        name = feed_cfg.get("name")
+        for e in embeds:
+            guid = e.get("guid")
+            if not guid or e.get("is_update"):
+                continue
+            key = (guild_id, guid)
+            retries = self._post_retries.pop(key, (0, 0.0))[0]
+            if e.get("_sent"):
+                continue
+            if retries >= POST_RETRIES:
+                if retries:  # (never offered again: the post's own error says it all)
+                    self.log.warning("Feed '%s' (guild %s): gave up on %s after %d failed polls",
+                                     name, guild_id, guid, retries + 1)
+                    await feed_events.record(
+                        self.bot.db, guild_id, "warning", "post_failed",
+                        f"Gave up on \"{self._entry_label(e)}\" after {retries + 1} tries: "
+                        f"it won't be posted.", feed_cfg)
+                continue
+            try:
+                await self.bot.db.feeds.forget_unposted_entry(guild_id, guid)
+            except Exception:
+                self.log.warning("Couldn't forget the record of %s (feed '%s', guild %s), so it "
+                                 "won't be posted", guid, name, guild_id, exc_info=True)
+                continue
+            self._post_retries[key] = (retries + 1, time.monotonic())
+            self.log.info("Feed '%s' (guild %s): %s wasn't posted; offering it again at the next "
+                          "poll (%d/%d)", name, guild_id, guid, retries + 1, POST_RETRIES)
 
     def _delivery_channel(self, guild_id: int, feed_cfg: dict):
         """(channel, None) for the channel a feed posts to, or (None, reason).

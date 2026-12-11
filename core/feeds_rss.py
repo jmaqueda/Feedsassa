@@ -300,7 +300,9 @@ async def fetch_latest(url: str, session: aiohttp.ClientSession):
 
 # A posted_entries row without a message, recorded less than this long ago, is
 # an entry the poller is posting right now: it records entries before posting
-# them, and posts only after every feed of the cycle is fetched.
+# them, and posts only after every feed of the cycle is fetched. If the post
+# fails, the poller forgets the row at once (FeedCog._retry_unsent), except
+# for an entry it gave up on: that row stays, and is old after this long.
 BEING_POSTED = timedelta(minutes=5)
 
 
@@ -416,7 +418,8 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
         embed["is_update"] = False
         new_embeds.append(embed)
 
-        # Mark as sent (message info is filled in after the post succeeds)
+        # Mark as sent (message info is filled in after the post succeeds; if it
+        # fails, FeedCog._retry_unsent forgets this so the next poll retries it)
         await db.feeds.mark_entry_posted(guild_id, guid, content_hash=current_hash, entry_link=entry_link)
         counts["new"] += 1
 
