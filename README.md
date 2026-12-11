@@ -69,7 +69,7 @@ and the bot's messages still use the original name.
   - All slash commands, `/help` included, are now offered in servers only. Through User Install or in DMs, `/feeds` and `/feedback` showed up but couldn't work.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
-  - Deleting a feed's channel turns the feed off right away, with a Log entry and an alert that say to pick another channel or delete the feed. Before, it took 3 polls with new entries (days, for a slow feed), and those entries were lost. Several feeds in that channel get one alert. Without a usable alerts channel, the server owner gets the alert by DM, and deleting the alerts channel itself clears that setting.
+  - Deleting a feed's channel turns the feed off right away, with a Log entry and an alert that say to pick another channel or delete the feed. Before, it took 3 polls with new entries (days, for a slow feed), and those entries were lost. Several feeds in that channel get one alert. Without a usable alerts channel, the server owner gets the alert by DM, and deleting the alerts channel itself clears that setting. The panel shows "Channel deleted" on such a feed and asks for another channel before saving it, and neither the panel nor `/feeds` enables it until it has one.
   - Legacy (non-CV2) feeds posting as the bot now record why a post failed in the Log, as CV2 feeds do.
   - IsThereAnyDeal giveaway cards show the game's image instead of the site's generic Giveaways banner.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.

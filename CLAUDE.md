@@ -102,7 +102,13 @@ project label) and build cache older than a week after each update.
   poll), or the first poll with new entries if it happened while the bot was
   offline (`_channel_deleted`: server loaded and available, channel nowhere).
   Both go through `_turn_off_feed` (Log `feed_auto_disabled`), then one alert
-  per deleted channel for all its feeds (`_alert_deleted_channel`). The
+  per deleted channel for all its feeds (`_alert_deleted_channel`). Such a
+  feed can't be enabled until it has another channel: the panel's toggle
+  route checks the bot's channel list (allowed if the bot can't answer), the
+  `/feeds` `_ToggleButton` checks `_channel_deleted` on a fresh copy. The
+  panel card shows "Channel deleted", its Edit form starts on an empty
+  selected option (the browser then asks for a channel), and `/feeds` says
+  "deleted channel (ID n)". The
   bot deletes feeds itself only when it leaves a server (`on_guild_remove`).
 - **Feed alerts**: `FeedCog._notify_monitor` posts to the server's
   `feed_monitor_channels` row when a feed can't be fetched 3 polls in a row,
@@ -263,6 +269,7 @@ auto-disable, deleted channels, feed alerts and owner DMs), `test_preview.py` (/
 latest: /feeds button, bot API route, what's posted and what's refused),
 `test_retry.py` (the real poll loop retries a new entry whose post failed, up
 to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
+`test_deleted_channel_ui.py` (/feeds won't enable a feed whose channel is gone),
 `test_security.py` (server boundaries, startup checks), `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads

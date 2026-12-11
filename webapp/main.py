@@ -821,10 +821,25 @@ async def feed_delete(request: Request, guild_id: int, feed_id: int):
 async def feed_toggle(request: Request, guild_id: int, feed_id: int):
     user = await _require_guild_access(request, guild_id)
     async with pool.acquire() as conn:
+        current = await conn.fetchrow(
+            "SELECT name, enabled, channel_id FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
+    if current is None:
+        return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+    if not current["enabled"]:
+        # Enabling a feed whose channel is gone would only get it turned off
+        # again at its next new entry. (Bot unreachable: we can't tell, allow it.)
+        channels = await _guild_channels(guild_id)
+        if channels is not None and str(current["channel_id"]) not in {ch["id"] for ch in channels}:
+            return _back_with_notice(
+                request, guild_id,
+                f"{current['name']}: its channel was deleted, so it stays off. Open the feed, pick "
+                f"another channel and save, then enable it.")
+    async with pool.acquire() as conn:
+        # `enabled = $3`: a double click toggles once, not back again.
         row = await conn.fetchrow(
-            "UPDATE feeds SET enabled = NOT enabled WHERE id=$1 AND guild_id=$2 "
+            "UPDATE feeds SET enabled = NOT enabled WHERE id=$1 AND guild_id=$2 AND enabled = $3 "
             "RETURNING name, enabled",
-            feed_id, guild_id,
+            feed_id, guild_id, current["enabled"],
         )
     if row:
         await _log_event(

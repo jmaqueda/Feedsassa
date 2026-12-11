@@ -52,11 +52,14 @@ async def build_feeds_dashboard(cog, guild_id: int) -> "FeedsDashboardLayout":
 
 def _channel_name(guild: Optional[discord.Guild], channel_id: int) -> str:
     # Return a channel mention (<#id>) — Discord renders it as a clickable
-    # #channel link in CV2 TextDisplays. Fall back to the raw id if it's gone.
+    # #channel link in CV2 TextDisplays. A channel the server no longer has
+    # says so (Discord would show "#unknown"); without the server, the raw id.
     if not channel_id:
         return "—"
     ch = guild.get_channel(channel_id) if guild else None
-    return ch.mention if ch else f"<#{channel_id}>"
+    if ch:
+        return ch.mention
+    return f"⚠️ deleted channel (ID {channel_id})" if guild else f"<#{channel_id}>"
 
 
 # ── Dashboard ───────────────────────────────────────────────────────
@@ -331,6 +334,17 @@ class _ToggleButton(discord.ui.Button):
 
     async def callback(self, interaction: discord.Interaction):
         new_enabled = not self.feed.get("enabled", True)
+        if new_enabled:
+            # The database's copy: the panel may have moved it to another channel since.
+            try:
+                fresh = await self.cog.get_feed_fresh(interaction.guild.id, self.feed["name"])
+            except Exception:
+                fresh = None  # can't tell: enable it as before
+            if fresh is not None and self.cog._channel_deleted(interaction.guild.id, fresh):
+                await interaction.response.send_message(view=notice_view(
+                    f"❌ **`{self.feed['name']}` stays off: its channel was deleted.** "
+                    "Pick another channel with 📢 Channel, then enable it.", RED), ephemeral=True)
+                return
         await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"enabled": new_enabled},
                                    actor=interaction.user)
         feeds = await self.cog.get_guild_feeds(interaction.guild.id)

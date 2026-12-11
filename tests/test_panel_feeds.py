@@ -254,6 +254,48 @@ try:
         check(last["kind"] == "feed_disabled" and last["feed_id"] == ids["Cv2Only"], "disable logged")
         c.post(f"/guild/{GID}/feeds/{ids['Cv2Only']}/toggle", follow_redirects=False)
         check(events()[-1]["kind"] == "feed_enabled", "enable logged")
+
+        print("a feed whose channel was deleted (the bot turned it off)")
+        run("INSERT INTO feeds (guild_id, name, feed_url, channel_id, enabled) "
+            "VALUES ($1, 'Orphan', 'https://example.com/o', 99, false)", GID)
+        ids["Orphan"] = run("SELECT id FROM feeds WHERE name='Orphan'", fetch=True)[0]["id"]
+
+        def card(name):
+            return next(d for d in c.get(f"/guild/{GID}").text.split("<details") if f">{name}</p>" in d)
+
+        orphan = card("Orphan")
+        check("Channel deleted" in orphan and "Channel deleted" not in card("Cv2Only"),
+              "its card says the channel was deleted, next to Disabled")
+        select = orphan[orphan.index('name="channel_id"'):orphan.index("</select>")]
+        options = re.findall(r"<option[^>]*>", select)
+        check(options[0] == '<option value="" selected disabled>'
+              and "ID: 99 (deleted): pick another channel" in select
+              and sum("selected" in o for o in options) == 1,
+              "the Edit form's channel is an empty, selected first option, so the browser asks for "
+              "a channel before saving instead of quietly picking the first one: %s" % options[:2])
+
+        def enabled(name):
+            return run("SELECT enabled FROM feeds WHERE name=$1", name, fetch=True)[0]["enabled"]
+
+        n = len(events())
+        r = c.post(f"/guild/{GID}/feeds/{ids['Orphan']}/toggle", follow_redirects=True)
+        check("Orphan: its channel was deleted, so it stays off" in r.text and "pick" in r.text
+              and enabled("Orphan") is False and len(events()) == n,
+              "Enable is refused, with what to do; nothing logged")
+        run("UPDATE feeds SET channel_id=6 WHERE name='Orphan'")
+        c.post(f"/guild/{GID}/feeds/{ids['Orphan']}/toggle", follow_redirects=False)
+        check(enabled("Orphan") is True and events()[-1]["kind"] == "feed_enabled",
+              "after picking another channel it can be enabled")
+        run("UPDATE feeds SET channel_id=99 WHERE name='Orphan'")
+        c.post(f"/guild/{GID}/feeds/{ids['Orphan']}/toggle", follow_redirects=False)
+        check(enabled("Orphan") is False, "disabling is never refused")
+        real_base, m.BOT_API_BASE = m.BOT_API_BASE, "http://127.0.0.1:9"
+        try:
+            c.post(f"/guild/{GID}/feeds/{ids['Orphan']}/toggle", follow_redirects=False)
+        finally:
+            m.BOT_API_BASE = real_base
+        check(enabled("Orphan") is True, "bot unreachable (can't tell): enabled as before")
+        run("DELETE FROM feeds WHERE name='Orphan'")
         c.post(f"/guild/{GID}/feeds/{ids['NoTemplate']}/delete", follow_redirects=False)
         last = events()[-1]
         check(last["kind"] == "feed_deleted" and last["feed_name"] == "NoTemplate" and last["feed_id"] is None,
