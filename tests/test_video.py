@@ -167,7 +167,7 @@ def serve_pages(pages):
         fetched.append(url)
         html = pages.get(url, "<html></html>")
         return types.SimpleNamespace(text=html, headers={"content-type": "text/html"}, raise_for_status=lambda: None)
-    th.requests.get = fake_get
+    th._get_page = fake_get
 
 
 def tpl():
@@ -339,6 +339,9 @@ async def post_tests():
     _, card_kw = hook.calls[0]
     open_btn = [i for i in card_kw["view"].walk_children() if isinstance(i, discord.ui.Button) and i.label == "Open"]
     check(kinds(hook) == ["card", "player:" + fx], "X headline: card, then the FxEmbed link")
+    none = discord.AllowedMentions.none().to_dict()
+    check(all(kw["allowed_mentions"].to_dict() == none for k, kw in hook.calls if k == "send"),
+          "card and follow-up are sent with mentions off")
     check(open_btn and open_btn[0].url == "https://x.com/i/status/2127039627433541911", "card's Open button keeps the real x.com link")
 
     hook.calls.clear()

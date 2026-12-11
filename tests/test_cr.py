@@ -60,7 +60,7 @@ def serve(html):
     def fake_get(url, headers=None, timeout=None):
         return types.SimpleNamespace(text=html, headers={"content-type": "text/html; charset=utf-8"},
                                      raise_for_status=lambda: None)
-    th.requests.get = fake_get
+    th._get_page = fake_get
 
 
 print("og:image placeholder detection")
@@ -145,7 +145,7 @@ def serve_pages(pages):
         return types.SimpleNamespace(text=pages[url], headers={"content-type": "text/html; charset=utf-8"},
                                      raise_for_status=lambda: None)
     requested.clear()
-    th.requests.get = fake_get
+    th._get_page = fake_get
 
 
 giveaway, no_game_link, deal, other_site = feedparser.parse(ITAD_FEED).entries

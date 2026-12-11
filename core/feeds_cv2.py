@@ -25,6 +25,8 @@ from urllib.parse import urlparse
 
 import aiohttp
 import discord
+
+from core import net_guard
 from zoneinfo import ZoneInfo
 
 from core.feedback_menu import FeedCardFeedbackButton
@@ -96,7 +98,7 @@ async def fetch_image_attachment(
                 if resp.status != 200 or not ctype.startswith("image/"):
                     log.debug("Image %s -> HTTP %s %s", candidate, resp.status, ctype)
                     continue
-                data = await resp.read()
+                data = await net_guard.read_capped(resp, MAX_ATTACH_IMAGE_BYTES)
         except Exception as exc:
             log.debug("Image download failed for %s: %s", candidate, exc)
             continue

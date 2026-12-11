@@ -15,6 +15,7 @@ import logging
 import feedparser
 import aiohttp
 
+from core import net_guard
 from core.feeds_thumbnails import find_thumbnail
 from core.feeds_video import FOLLOWUPS_KEY, find_entry_video, followups_on, is_youtube_feed
 from core.config import config
@@ -224,7 +225,8 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
             if response.status != 200:
                 return _fetch_error(url, f"HTTP {response.status}")
 
-            content = await response.read()
+            # At most FEED_MAX_BYTES: a huge response can't run the bot out of memory.
+            content = await net_guard.read_capped(response, net_guard.FEED_MAX_BYTES)
 
             # Parse feed in thread pool (feedparser is sync)
             parsed = await asyncio.to_thread(feedparser.parse, content)
@@ -244,7 +246,9 @@ async def _fetch_feed(url: str, session: aiohttp.ClientSession,
             return parsed, new_cache_data
 
     except Exception as exc:
-        return _fetch_error(url, f"fetch failed: {exc!r}")
+        # A refused private address or an oversized response: the guard's own
+        # words (the same whether anything answers at that address or not).
+        return _fetch_error(url, net_guard.refusal(exc) or f"fetch failed: {exc!r}")
 
 
 async def fetch_parsed(url: str, session: aiohttp.ClientSession, db):
@@ -393,7 +397,8 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
             if stored_hash and stored_hash != current_hash:
                 message_info = await db.feeds.get_message_info(guild_id, guid)
                 if message_info:
-                    embed = _create_embed(entry, feed_cfg)
+                    # find_thumbnail fetches the article page (blocking): not on the event loop.
+                    embed = await asyncio.to_thread(_create_embed, entry, feed_cfg)
                     embed["is_update"] = True
                     embed["message_info"] = message_info
                     embed["guid"] = guid
@@ -412,7 +417,7 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
             counts["old"] += 1
             continue
 
-        embed = _create_embed(entry, feed_cfg)
+        embed = await asyncio.to_thread(_create_embed, entry, feed_cfg)
         embed["guid"] = guid
         embed["entry_link"] = entry_link
         embed["is_update"] = False

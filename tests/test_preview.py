@@ -16,6 +16,12 @@ from aiohttp import web
 
 from core.feeds_add import _PreviewLayout, remove_preview_webhooks
 from core.feeds_rss import DESCRIPTION_MAX_CHARS
+from core import net_guard
+
+# The test's feed is served from 127.0.0.1, which the bot refuses to fetch
+# (core.net_guard; tests/test_net_guard.py): count only that address as public.
+_is_public = net_guard.is_public
+net_guard.is_public = lambda address: address == "127.0.0.1" or _is_public(address)
 
 ok_count = 0
 BOT = types.SimpleNamespace(id=1)

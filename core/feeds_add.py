@@ -17,6 +17,7 @@ import aiohttp
 import discord
 import feedparser
 
+from core import net_guard
 from core.feeds_config import new_feed_template
 
 log = logging.getLogger("tausendsassa.feeds")
@@ -229,7 +230,8 @@ class _PreviewLayout(discord.ui.LayoutView):
 
         # Fetch the latest entry
         try:
-            async with aiohttp.ClientSession() as session:
+            # Public addresses only, at most FEED_MAX_BYTES (core.net_guard).
+            async with net_guard.public_session() as session:
                 async with session.get(self.feed_url, timeout=aiohttp.ClientTimeout(total=15),
                                        headers={"User-Agent": "Tausendsassa-Bot/1.0"}) as r:
                     if r.status != 200:
@@ -237,10 +239,11 @@ class _PreviewLayout(discord.ui.LayoutView):
                         await interaction.followup.send(
                             f"❌ Could not fetch feed (HTTP {r.status}). Check the name.", ephemeral=True)
                         return
-                    parsed = feedparser.parse(await r.text())
+                    parsed = feedparser.parse(await net_guard.read_capped(r, net_guard.FEED_MAX_BYTES))
         except Exception as e:
             log.info("Preview of '%s': feed fetch failed: %r", self.feed_name, e)
-            await interaction.followup.send(f"❌ Error fetching feed: {e}", ephemeral=True)
+            await interaction.followup.send(f"❌ Error fetching feed: {net_guard.refusal(e) or e}",
+                                            ephemeral=True)
             return
 
         if not parsed.entries:
@@ -288,6 +291,7 @@ class _PreviewLayout(discord.ui.LayoutView):
                 username=self.feed_name,
                 avatar_url=self.avatar_url,
                 view=view,
+                allowed_mentions=discord.AllowedMentions.none(),  # entry text from the feed
                 wait=True,
             )
             self.preview_msg = msg

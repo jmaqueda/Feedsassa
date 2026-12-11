@@ -48,9 +48,20 @@ EMPTY = b'<?xml version="1.0"?><rss version="2.0"><channel><title>News</title></
 OG = "https://cdn.example.com/card.jpg"
 
 
+
+class _Body:
+    """response.content for net_guard.read_capped: the body in one chunk."""
+    def __init__(self, body):
+        self.body = body if isinstance(body, bytes) else str(body).encode()
+
+    async def iter_chunked(self, n):
+        yield self.body
+
+
 class FakeResponse:
     def __init__(self, status, body):
         self.status, self.body, self.headers = status, body, {}
+        self.content_length, self.content = None, _Body(body)
 
     async def read(self):
         return self.body
@@ -87,7 +98,7 @@ def fake_page(url, headers=None, timeout=None):  # find_thumbnail's article page
                                  headers={"content-type": "text/html"}, raise_for_status=lambda: None)
 
 
-th.requests.get = fake_page
+th._get_page = fake_page
 
 
 class Events:

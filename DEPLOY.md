@@ -175,6 +175,9 @@ Older versions also kept a `data/cache` folder, which can be deleted.
   administer. For extra protection, Cloudflare Access can put a login in front
   of it (note that other servers' admins would then need access too).
 - Keep the server patched (`unattended-upgrades`) and SSH key-only.
+- The bot refuses feed and image addresses inside private networks (your
+  LAN, Docker's network, the server itself), so server admins and feed authors
+  can't use it to reach other machines.
 
 ## 6. Troubleshooting
 

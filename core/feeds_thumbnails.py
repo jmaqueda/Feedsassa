@@ -5,6 +5,7 @@ import requests
 import re
 from urllib.parse import urljoin, urlparse
 
+from core import net_guard
 from core.feeds_video import is_x_status, remember_page_video
 
 # Regex patterns for finding images in HTML
@@ -102,6 +103,13 @@ def get_image_urls(post_url: str) -> list[str]:
 
     return extract(thread)
 
+def _get_page(url: str, headers: Optional[dict] = None, timeout: Optional[float] = None):
+    """An article page: public internet addresses only, redirects checked
+    again, at most net_guard.PAGE_MAX_BYTES read (entry links come from the
+    feed's author). Tests replace this."""
+    return net_guard.get_page(url, headers=headers, timeout=timeout or 10)
+
+
 def _fetch_og_image_from_url(url: str) -> Optional[str]:
     """
     Fetch the URL and try to extract OpenGraph image meta tag.
@@ -112,7 +120,7 @@ def _fetch_og_image_from_url(url: str) -> Optional[str]:
         headers = {
             'User-Agent': 'Mozilla/5.0 (compatible; RSS Bot/1.0; +https://example.com/bot)'
         }
-        response = requests.get(url, headers=headers, timeout=10)
+        response = _get_page(url, headers=headers, timeout=10)
         response.raise_for_status()
         
         # Only process HTML content

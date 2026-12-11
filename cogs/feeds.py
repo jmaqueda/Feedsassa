@@ -20,10 +20,15 @@ from core.feeds_config import (
 from core import feed_events
 from core import feeds_cv2
 from core import feeds_video
+from core import net_guard
 from discord.webhook.async_ import _WebhookState
 
 # How long FeedCog._post_retries remembers an entry offered again (seconds).
 _RETRIES_KEPT_FOR = 24 * 60 * 60
+# Feed posts never ping: their text comes from the feed (a Reddit title can say
+# @everyone), and webhooks may always mention everyone. Passed on every send
+# and edit, since webhooks made from the cache don't use the bot's default.
+NO_MENTIONS = discord.AllowedMentions.none()
 
 
 def _guild_id_of(channel) -> Optional[int]:
@@ -85,9 +90,11 @@ class FeedCog(commands.Cog):
             asyncio.create_task(self._session.close())
 
     async def _get_session(self) -> aiohttp.ClientSession:
-        """Get or create aiohttp session"""
+        """The session for feeds, article images and webhooks: it only reaches
+        public internet addresses (core.net_guard), since feed and image URLs
+        come from server admins and feed authors."""
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            self._session = net_guard.public_session()
         return self._session
 
     # ==========================================
@@ -947,7 +954,7 @@ class FeedCog(commands.Cog):
                         try:
                             webhook = await self.get_or_create_webhook(channel, name)
                             if webhook:
-                                await webhook.edit_message(message_id, embed=embed)
+                                await webhook.edit_message(message_id, embed=embed, allowed_mentions=NO_MENTIONS)
                                 self.log.info("Updated existing embed for %s", name)
                                 await rss.mark_entry_posted(guild_id, guid, message_id, channel.id, self.bot.db, feed_id=feed_cfg.get("id"), entry_link=entry_link)
                                 updates_made += 1
@@ -962,6 +969,7 @@ class FeedCog(commands.Cog):
                         embed=embed,
                         username=name,
                         avatar_url=feed_cfg.get("avatar_url"),
+                        allowed_mentions=NO_MENTIONS,
                         wait=True
                     )
                     self.log.info("Posted embed for %s", name)
@@ -1090,7 +1098,7 @@ class FeedCog(commands.Cog):
                         try:
                             webhook = await self.get_or_create_webhook(channel, name)
                             if webhook:
-                                edit_kwargs = dict(view=view)
+                                edit_kwargs = dict(view=view, allowed_mentions=NO_MENTIONS)
                                 if attach_files:
                                     # attachment:// refs in the view must match the
                                     # message's attachments, so replace them too.
@@ -1121,14 +1129,14 @@ class FeedCog(commands.Cog):
                 # Convert attachment refs to discord.File objects
                 files = _make_files()
                 if webhook:
-                    kwargs = dict(view=view, username=name,
+                    kwargs = dict(view=view, username=name, allowed_mentions=NO_MENTIONS,
                                   avatar_url=feed_cfg.get("avatar_url"), wait=True)
                     if files:
                         kwargs["files"] = files
                     msg = await webhook.send(**kwargs)
                     self.log.info("Posted CV2 message for %s", name)
                 else:
-                    kwargs = dict(view=view)
+                    kwargs = dict(view=view, allowed_mentions=NO_MENTIONS)
                     if files:
                         kwargs["files"] = files
                     msg = await channel.send(**kwargs)
@@ -1176,10 +1184,10 @@ class FeedCog(commands.Cog):
                 return
             webhook = await self.get_or_create_webhook(channel, name)
             if webhook:
-                await webhook.send(content=video_url, username=name,
+                await webhook.send(content=video_url, username=name, allowed_mentions=NO_MENTIONS,
                                    avatar_url=feed_cfg.get("avatar_url"), wait=True)
             else:
-                await channel.send(content=video_url)
+                await channel.send(content=video_url, allowed_mentions=NO_MENTIONS)
             self.log.info("Posted video for %s: %s", name, video_url)
         except Exception as exc:
             self.log.warning("Video follow-up failed for %s", name, exc_info=True)
@@ -1213,10 +1221,10 @@ class FeedCog(commands.Cog):
                     pass
         webhook = await self.get_or_create_webhook(channel, name)
         if webhook:
-            msg = await webhook.send(content=video_url, username=name,
+            msg = await webhook.send(content=video_url, username=name, allowed_mentions=NO_MENTIONS,
                                      avatar_url=feed_cfg.get("avatar_url"), wait=True)
         else:
-            msg = await channel.send(content=video_url)
+            msg = await channel.send(content=video_url, allowed_mentions=NO_MENTIONS)
         if msg:
             entry["_sent"] = True  # out (see _post_embeds)
             await rss.mark_entry_posted(guild_id, guid, msg.id, channel.id,
@@ -1406,7 +1414,7 @@ class FeedCog(commands.Cog):
             custom_id=f"thread_{name}_{hash(embed.url or embed.title or 'unknown')}"
         ))
 
-        return await channel.send(embed=embed, view=view)
+        return await channel.send(embed=embed, view=view, allowed_mentions=NO_MENTIONS)
 
     # ==========================================
     # Background Tasks

@@ -226,6 +226,9 @@ async def test_post_cv2():
         check(posts == 1 and kind == "send", "new post sent")
         check(files == [("feed_image.jpg", JPEG)], "image uploaded as feed_image.jpg")
         check(gallery_media(kw["view"]) == ["attachment://feed_image.jpg"], "MediaGallery references the attachment")
+        none = discord.AllowedMentions.none()
+        check(kw.get("allowed_mentions") is not None and kw["allowed_mentions"].to_dict() == none.to_dict(),
+              "the card is sent with mentions off (entry text can't ping)")
 
         hook.calls.clear()
         e = entry(image={"url": f"{base}/challenge/x.jpg"})
@@ -243,6 +246,8 @@ async def test_post_cv2():
         await FeedsCog._post_cv2(stub, 1, cfg, channel, [entry(is_update=True, message_info=(555, 42))])
         kind, kw, files = hook.calls[-1]
         check(kind == "edit" and files == [("feed_image.jpg", JPEG)], "edits re-attach the image")
+        check(kw.get("allowed_mentions") is not None and kw["allowed_mentions"].to_dict() == none.to_dict(),
+              "edits too")
 
         stub.hook = Hook(fail_edit=True)
         await FeedsCog._post_cv2(stub, 1, cfg, channel, [entry(is_update=True, message_info=(555, 42))])
