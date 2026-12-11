@@ -161,6 +161,15 @@
                 {% if feed.enabled %}Disable{% else %}Enable{% endif %}
               </button>
             </form>
+            {# Same as the Post latest button in /feeds: the newest entry, posted in the feed's channel now. #}
+            <form action="/guild/{{ guild_id }}/feeds/{{ feed.id }}/post-latest" method="post"
+                  data-confirm="Post the newest entry of {{ feed.name }} in its channel now?"
+                  onsubmit="return confirm(this.dataset.confirm)">
+              <button type="submit" title="Post the newest entry in the feed's channel now, with its current settings"
+                      class="text-xs px-3 py-1.5 rounded-lg bg-discord/20 text-discord border border-discord/30 hover:bg-discord/30 transition-colors">
+                📨 Post latest
+              </button>
+            </form>
             <form action="/guild/{{ guild_id }}/feeds/{{ feed.id }}/delete" method="post"
                   data-confirm="Delete feed {{ feed.name }}?" onsubmit="return confirm(this.dataset.confirm)">
               <button type="submit"

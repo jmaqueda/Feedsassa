@@ -152,6 +152,15 @@ class FeedRepository(BaseRepository):
             guild_id, channel_id
         )
 
+    async def clear_monitor_channel(self, guild_id: int, channel_id: int) -> bool:
+        """Remove the guild's monitor channel if it is still `channel_id` (it was
+        deleted). True if a row was removed."""
+        status = await self.execute(
+            "DELETE FROM feed_monitor_channels WHERE guild_id = $1 AND channel_id = $2",
+            guild_id, channel_id
+        )
+        return status != "DELETE 0"
+
     # ==========================================
     # Posted Entries (Deduplication)
     # ==========================================
@@ -207,6 +216,24 @@ class FeedRepository(BaseRepository):
                    media_count = COALESCE($8, posted_entries.media_count),
                    posted_at = NOW()""",
             guild_id, guid, message_id, channel_id, content_hash, feed_id, entry_link, media_count
+        )
+
+    async def forget_unposted_entry(self, guild_id: int, guid: str) -> None:
+        """Remove an entry recorded before posting whose post failed (it has no
+        message), so the poller posts it later."""
+        await self.execute(
+            "DELETE FROM posted_entries WHERE guild_id = $1 AND guid = $2 AND message_id IS NULL",
+            guild_id, guid
+        )
+
+    async def restore_entry(self, guild_id: int, guid: str, content_hash: Optional[str],
+                            posted_at, if_hash: Optional[str]) -> None:
+        """Put back an entry's content hash and time after a failed manual post,
+        unless its hash is no longer `if_hash` (something changed it since)."""
+        await self.execute(
+            """UPDATE posted_entries SET content_hash = $3, posted_at = $4
+               WHERE guild_id = $1 AND guid = $2 AND content_hash IS NOT DISTINCT FROM $5""",
+            guild_id, guid, content_hash, posted_at, if_hash
         )
 
     async def update_entry_message(

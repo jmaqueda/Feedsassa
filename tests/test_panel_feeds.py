@@ -26,6 +26,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -63,13 +64,21 @@ CHANNELS = [{"id": "5", "name": "anime-news", "category": "Feeds", "position": 0
             {"id": "6", "name": "manga-news", "category": "Feeds", "position": 1}]
 
 
+# What the bot answers to "post latest" (after `delay` seconds), and the paths
+# and JSON bodies it was called with.
+POST_LATEST = {"reply": {}, "calls": [], "bodies": [], "delay": 0}
+
+
 class FakeBotApi(BaseHTTPRequestHandler):
     def _send(self, body):
         data = json.dumps(body).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:  # the panel stopped waiting (timeout test)
+            pass
 
     def do_GET(self):
         admin = re.search(r"/admin/(\d+)$", self.path)
@@ -81,7 +90,13 @@ class FakeBotApi(BaseHTTPRequestHandler):
             self._send({})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.endswith("/post-latest"):
+            POST_LATEST["calls"].append(self.path)
+            POST_LATEST["bodies"].append(json.loads(raw or b"null"))
+            time.sleep(POST_LATEST["delay"])
+            self._send(POST_LATEST["reply"])
+            return
         self._send({"ok": True} if self.path.endswith("/dm") else {})
 
     def log_message(self, *args):
@@ -342,6 +357,66 @@ try:
               "a string-held template: the save works")
         check(core(tpl("ScalarString")) == {"cv2": True, "categories": ["A"], "video_followups": False},
               "and is stored as the object it held, with the change: %s" % tpl("ScalarString"))
+
+        print("Post latest: the bot posts the newest entry now")
+        page = c.get(f"/guild/{GID}").text
+        forms = re.findall(r'action="/guild/%d/feeds/(\d+)/post-latest"' % GID, page)
+        check(len(forms) == len(run("SELECT id FROM feeds", fetch=True)), "a Post latest button on every feed")
+        check(f'data-confirm="Post the newest entry of WithCats in its channel now?"' in page,
+              "it asks first (the post is public); the name is in a data- attribute, not the script")
+        wid = ids["WithCats"]
+        POST_LATEST["reply"] = {"ok": True, "title": "Free game <b>now</b>",
+                                "message": "Posted “Free game <b>now</b>” in #manga-news."}
+        n = len(events())
+        r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=True)
+        check(r.status_code == 200 and POST_LATEST["calls"][-1] == f"/api/bot/guild/{GID}/feeds/{wid}/post-latest",
+              "asks the bot for this server's feed: %s" % POST_LATEST["calls"])
+        check("WithCats: Posted “Free game &lt;b&gt;now&lt;/b&gt;” in #manga-news." in r.text,
+              "shows the bot's answer, escaped")
+        check(POST_LATEST["bodies"][-1] == {"actor_id": "1", "actor_name": "c"} and len(events()) == n,
+              "sends the admin to the bot, which writes the Log entry (so it's there even after a "
+              "timeout); the panel writes none: %s" % POST_LATEST["bodies"][-1])
+
+        POST_LATEST["reply"] = {"ok": False, "title": None,
+                                "message": "Nothing was posted: none of its 3 entries is in its categories (anime)."}
+        n = len(events())
+        r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=True)
+        check("WithCats: Nothing was posted: none of its 3 entries is in its categories (anime)." in r.text
+              and len(events()) == n, "nothing posted: says why, no Log entry")
+
+        real_base, m.BOT_API_BASE = m.BOT_API_BASE, "http://127.0.0.1:9"
+        try:
+            r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=True)
+        finally:
+            m.BOT_API_BASE = real_base
+        check("the bot can&#39;t be reached, so nothing was posted" in r.text and len(events()) == n,
+              "bot unreachable: says so, no Log entry")
+
+        real_timeout, m.POST_LATEST_TIMEOUT = m.POST_LATEST_TIMEOUT, 0.5
+        POST_LATEST["delay"], POST_LATEST["reply"] = 2, {"ok": True, "title": "Late", "message": "Posted “Late”."}
+        try:
+            r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=True)
+        finally:
+            m.POST_LATEST_TIMEOUT, POST_LATEST["delay"] = real_timeout, 0
+        check("still working on it" in r.text and "may still post the entry" in r.text
+              and "nothing was posted" not in r.text,
+              "the bot took the request but is slow: says it may still post, not 'nothing was posted'")
+
+        calls = len(POST_LATEST["calls"])
+        run("INSERT INTO guilds (id, name) VALUES (222, 'other')")
+        run("INSERT INTO feeds (guild_id, name, feed_url, channel_id) VALUES (222, 'Theirs', 'https://x/f', 7)")
+        theirs = run("SELECT id FROM feeds WHERE name='Theirs'", fetch=True)[0]["id"]
+        r = c.post(f"/guild/{GID}/feeds/{theirs}/post-latest", follow_redirects=True)
+        check("That feed doesn&#39;t exist any more." in r.text and len(POST_LATEST["calls"]) == calls,
+              "another server's feed through this server's page: refused, the bot isn't asked")
+
+        other = {"user": dict(session["user"], id="2", username="d")}
+        with TestClient(m.app) as c2:
+            c2.cookies.set("session", TimestampSigner(os.environ["WEBAPP_SECRET_KEY"]).sign(
+                base64.b64encode(json.dumps(other).encode())).decode())
+            r = c2.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=False)
+        check(r.status_code == 403 and len(POST_LATEST["calls"]) == calls,
+              "someone who's no longer an admin: 403, the bot isn't asked")
 
         print("helpers")
         check(m.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False

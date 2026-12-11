@@ -260,12 +260,17 @@ async def _fetch_bot_api(path: str) -> list[dict] | dict | None:
     return body if status == 200 else None
 
 
-async def _post_bot_api(path: str, json: dict) -> dict | None:
-    """POST JSON to the bot's internal API. Returns parsed JSON or None on failure."""
+async def _post_bot_api(path: str, json: dict, timeout: float = 15.0) -> dict | None:
+    """POST JSON to the bot's internal API. Returns parsed JSON, None if the bot
+    can't be reached, or {"timeout": True, ...} if it took the request but
+    didn't answer in time (it may still carry it out)."""
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(f"{BOT_API_BASE}{path}", json=json)
             return {"status": resp.status_code, **resp.json()}
+    except httpx.ReadTimeout:
+        log.warning("Bot API POST %s: no answer within %g seconds", path, timeout)
+        return {"status": 0, "ok": False, "timeout": True, "error": "the bot didn't answer in time"}
     except Exception as exc:  # noqa: BLE001
         log.warning("Bot API unreachable (POST %s): %r", path, exc)
         return None
@@ -828,6 +833,41 @@ async def feed_toggle(request: Request, guild_id: int, feed_id: int):
             "Disabled the feed: it doesn't post until it's enabled again.",
             user, feed_id=feed_id, feed_name=row["name"])
     return RedirectResponse(f"/guild/{guild_id}", status_code=303)
+
+
+# Fetching a feed and its article page, then posting, can take a while; this
+# stays under Cloudflare's 100-second limit for the whole request.
+POST_LATEST_TIMEOUT = 90.0
+
+
+@app.post("/guild/{guild_id}/feeds/{feed_id}/post-latest")
+async def feed_post_latest(request: Request, guild_id: int, feed_id: int):
+    """Ask the bot to post the feed's newest entry in its channel now, to see a
+    changed feed without waiting for a new entry (FeedCog.post_latest)."""
+    user = await _require_guild_access(request, guild_id)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT name FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
+    if not row:
+        return _back_with_notice(request, guild_id, "That feed doesn't exist any more.")
+    name = row["name"]
+    # The bot writes the Log entry, with this user, even if we stop waiting.
+    who = {"actor_id": str(user.get("id") or ""), "actor_name": (user.get("username") or "")[:100]}
+    result = await _post_bot_api(f"/api/bot/guild/{guild_id}/feeds/{feed_id}/post-latest", who,
+                                 timeout=POST_LATEST_TIMEOUT)
+    if result is None:
+        return _back_with_notice(request, guild_id,
+                                 f"{name}: the bot can't be reached, so nothing was posted. Try again in a minute.")
+    if result.get("timeout"):
+        return _back_with_notice(request, guild_id,
+                                 f"{name}: the bot is still working on it (the feed or its article page is slow), "
+                                 f"so it may still post the entry. Check the channel and the Log in a minute "
+                                 f"before trying again.")
+    if result.get("ok"):
+        return _back_with_notice(request, guild_id, f"{name}: {result.get('message')}", kind="success")
+    log.info("Post latest for feed %s of guild %s: %s", feed_id, guild_id,
+             result.get("message") or result.get("error"))
+    return _back_with_notice(request, guild_id,
+                             f"{name}: {result.get('message') or result.get('error') or 'nothing was posted.'}")
 
 
 # ── Feed URL validation ─────────────────────────────────────────────────────

@@ -30,6 +30,14 @@ def _guild_id_of(channel) -> Optional[int]:
     return getattr(getattr(channel, "guild", None), "id", None)
 
 
+def _deleted_channel_alert(where: str) -> str:
+    """The feed alerts line (after the feed's name) for a feed whose channel
+    `where` ("#name" or "(ID n)") was deleted."""
+    return (f"turned off: its channel {discord.utils.escape_markdown(where)} was deleted. "
+            f"Pick another channel for it and enable it again in /feeds or the web panel, "
+            f"or delete the feed if it's no longer needed.")
+
+
 class FeedCog(commands.Cog):
     """Cog for polling RSS feeds, posting embeds, buttons, health monitoring
     and dynamic feed management with database-backed configuration."""
@@ -45,6 +53,9 @@ class FeedCog(commands.Cog):
         # Feeds posting there fall back to the bot, but after FAILURE_THRESHOLD
         # cycles they're turned off until an admin fixes the permission.
         self._webhook_denied: set[int] = set()
+        # (guild_id, feed name) of manual "post the latest entry" requests running
+        # now, so a double click doesn't post it twice.
+        self._posting_latest: set = set()
 
         # Health stats per feed
         self.stats: Dict[int, Dict[str, dict]] = {}  # guild_id -> feed_name -> stats
@@ -172,64 +183,155 @@ class FeedCog(commands.Cog):
                     f"{FAILURE_THRESHOLD} failed polls in a row unless that's fixed.")
             return
 
-        feed_id = feed_cfg.get("id")
-        self.log.warning(
-            "Turning off feed '%s' (id=%s) in guild %s after %d consecutive delivery failures",
-            name, feed_id, guild_id, count)
+        await self._turn_off_feed(
+            guild_id, feed_cfg, f"after {count} consecutive delivery failures",
+            f"Turned the feed off after {count} failed deliveries in a row: {reason}. "
+            f"Fix the cause, then enable it again in /feeds or here.",
+            f"turned off after {count} failed deliveries in a row: {reason}. "
+            f"Fix the cause, then enable it again in /feeds or the web panel.")
+
+    async def _turn_off_feed(self, guild_id: int, feed_cfg: dict, why: str,
+                             log_text: str, alert_text: str, alert: bool = True) -> bool:
+        """Turn a feed off (never delete it: its settings stay, and an admin can
+        enable it again) and tell the admins: `log_text` goes to the web panel
+        Log as feed_auto_disabled, `alert_text` to the feed alerts channel, or
+        to the server owner by DM if that can't be used (`alert=False`: the
+        caller sends one alert for several feeds). False when the database
+        couldn't be changed: the feed is still on, and nothing is recorded (the
+        next poll tries again)."""
+        name, feed_id = feed_cfg.get("name"), feed_cfg.get("id")
+        self.log.warning("Turning off feed '%s' (id=%s) in guild %s %s", name, feed_id, guild_id, why)
         try:
             if feed_id and self.bot.db:
                 await self.bot.db.feeds.disable_feed(feed_id)
         except Exception:
             self.log.exception("Failed to turn off feed '%s' (id=%s)", name, feed_id)
-            return  # still enabled in the database: try again next poll
+            return False
         feed_cfg["enabled"] = False  # the cached entry; the next DB refresh agrees
-        st["delivery_failures"] = 0  # enabling it again starts a fresh count
-        await feed_events.record(
-            self.bot.db, guild_id, "error", "feed_auto_disabled",
-            f"Turned the feed off after {count} failed deliveries in a row: {reason}. "
-            f"Fix the cause, then enable it again in /feeds or here.", feed_cfg)
-        await self._notify_monitor(
-            guild_id, feed_cfg, "⛔",
-            f"turned off after {count} failed deliveries in a row: {reason}. "
-            f"Fix the cause, then enable it again in /feeds or the web panel.")
+        st = self.stats.get(guild_id, {}).get(name)
+        if st is not None:
+            st["delivery_failures"] = 0  # enabling it again starts a fresh count
+        await feed_events.record(self.bot.db, guild_id, "error", "feed_auto_disabled", log_text, feed_cfg)
+        if alert:
+            await self._notify_monitor(guild_id, feed_cfg, "⛔", alert_text, owner_fallback=True)
+        return True
 
-    async def _notify_monitor(self, guild_id: int, feed_cfg: dict, icon: str, text: str) -> None:
-        """Post a one-line notice about a feed in the server's feed monitor
+    async def _turn_off_for_deleted_channel(self, guild_id: int, feed_cfg: dict,
+                                            channel_name: Optional[str] = None,
+                                            alert: bool = True) -> bool:
+        """The feed's channel was deleted: turn the feed off now and say what an
+        admin can do (pick another channel, or delete the feed)."""
+        where = (f"#{channel_name}" if channel_name
+                 else f"(ID {feed_cfg.get('channel_id')})")
+        return await self._turn_off_feed(
+            guild_id, feed_cfg, f"because its channel {where} was deleted",
+            f"Turned the feed off: its channel {where} was deleted. Pick another channel for it "
+            f"and enable it again in /feeds or here, or delete the feed if it's no longer needed.",
+            _deleted_channel_alert(where), alert=alert)
+
+    async def _alert_deleted_channel(self, guild_id: int, feeds: list, where: str) -> None:
+        """One alert for all the feeds a deleted channel turned off (one DM to
+        the owner, not one per feed, if there's no usable alerts channel)."""
+        if len(feeds) == 1:
+            await self._notify_monitor(guild_id, feeds[0], "⛔", _deleted_channel_alert(where),
+                                       owner_fallback=True)
+            return
+        names = [f"**{discord.utils.escape_markdown(str(f.get('name') or 'a feed'))}**" for f in feeds]
+        await self._send_alert(
+            guild_id,
+            f"⛔ {', '.join(names[:-1])} and {names[-1]} were turned off: their channel "
+            f"{discord.utils.escape_markdown(where)} was deleted. Pick another channel for them and enable "
+            f"them again in /feeds or the web panel, or delete the feeds that are no longer needed.",
+            owner_fallback=True)
+
+    async def _notify_monitor(self, guild_id: int, feed_cfg: dict, icon: str, text: str,
+                              owner_fallback: bool = False) -> bool:
+        """Post a one-line notice about a feed in the server's feed alerts
         channel (set in the web panel), if it has one. Only for things an admin
         should act on: a feed that keeps failing, recovers, or was turned off.
-        Never raises; the web panel Log has the full record either way.
-        """
+        `owner_fallback` (turned-off feeds): DM the server owner when the
+        alerts channel can't be used. True if someone got it. Never raises;
+        the web panel Log has the full record either way."""
+        name = discord.utils.escape_markdown(str(feed_cfg.get("name") or "A feed"))
+        return await self._send_alert(guild_id, f"{icon} **{name}** {text}", owner_fallback)
+
+    async def _send_alert(self, guild_id: int, line: str, owner_fallback: bool = False) -> bool:
+        """Post `line` in the server's feed alerts channel; failing that, with
+        `owner_fallback`, DM it to the server owner. True if posted or sent.
+        Never raises."""
+        if await self._post_in_alerts_channel(guild_id, line):
+            return True
+        return owner_fallback and await self._dm_owner(guild_id, line)
+
+    async def _post_in_alerts_channel(self, guild_id: int, line: str) -> bool:
         if not self.bot.db:
-            return
+            return False
         try:
             channel_id = await self.bot.db.feeds.get_monitor_channel(guild_id)
         except Exception:
             self.log.warning("Couldn't read the monitor channel of guild %s", guild_id, exc_info=True)
-            return
+            return False
         if not channel_id:
-            self.log.debug("No feed alerts channel in guild %s: alert for '%s' not posted",
-                           guild_id, feed_cfg.get("name"))
-            return
+            self.log.debug("No feed alerts channel in guild %s: alert not posted there", guild_id)
+            return False
         channel = self.bot.get_channel(channel_id)
         # get_channel() searches every server: only post inside this one.
         if channel is None or _guild_id_of(channel) != int(guild_id):
             self.log.warning("Monitor channel %s of guild %s is gone or not in that server",
                              channel_id, guild_id)
-            return
-        name = discord.utils.escape_markdown(str(feed_cfg.get("name") or "A feed"))
+            if self._channel_gone(guild_id, channel_id):  # deleted while the bot was offline
+                await self._forget_alerts_channel(guild_id, channel_id, f"(ID {channel_id})")
+            return False
         try:
-            await channel.send(f"{icon} **{name}** {text}"[:2000], suppress_embeds=True,
+            await channel.send(line[:2000], suppress_embeds=True,
                                allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as exc:
             self.log.warning("Couldn't post in the monitor channel #%s of guild %s: %s",
                              getattr(channel, "name", channel_id), guild_id, exc)
-            return
+            return False
         except Exception:  # network errors, timeouts: an alert must never stop polling
             self.log.warning("Couldn't post in the monitor channel #%s of guild %s",
                              getattr(channel, "name", channel_id), guild_id, exc_info=True)
+            return False
+        self.log.info("Feed alert posted in #%s (guild %s)", getattr(channel, "name", channel_id), guild_id)
+        return True
+
+    async def _dm_owner(self, guild_id: int, line: str) -> bool:
+        """DM a feed alert to the server owner, for when the server has no
+        usable feed alerts channel. True if sent. Never raises."""
+        guild = self.bot.get_guild(int(guild_id))
+        owner_id = getattr(guild, "owner_id", None)
+        if not owner_id:
+            return False
+        server = discord.utils.escape_markdown(str(getattr(guild, "name", None) or "your server"))
+        text = (f"{line[:1700]}\n-# You're getting this as the owner of **{server}**, which has no "
+                f"feed alerts channel the bot can post in. Pick one in the web panel's Server Settings.")
+        try:
+            owner = self.bot.get_user(owner_id) or await self.bot.fetch_user(owner_id)
+            await owner.send(text, suppress_embeds=True, allowed_mentions=discord.AllowedMentions.none())
+        except Exception as exc:  # DMs closed, network: the Log still has it
+            self.log.warning("Couldn't DM a feed alert to the owner of guild %s: %s", guild_id, exc)
+            return False
+        self.log.info("Feed alert sent to the owner of guild %s by DM", guild_id)
+        return True
+
+    async def _forget_alerts_channel(self, guild_id: int, channel_id: int, where: str) -> None:
+        """The feed alerts channel was deleted: clear the setting (the panel
+        then shows none) and say so in the Log. Until an admin picks another,
+        turned-off feeds are reported to the server owner by DM. Never raises."""
+        try:
+            cleared = await self.bot.db.feeds.clear_monitor_channel(guild_id, channel_id)
+        except Exception:
+            self.log.warning("Couldn't clear the deleted feed alerts channel of guild %s",
+                             guild_id, exc_info=True)
             return
-        self.log.info("Feed alert for '%s' posted in #%s (guild %s)",
-                      feed_cfg.get("name"), getattr(channel, "name", channel_id), guild_id)
+        if not cleared:
+            return
+        self.log.info("Feed alerts channel %s of guild %s was deleted: setting cleared", channel_id, guild_id)
+        await feed_events.record(
+            self.bot.db, guild_id, "warning", "settings_updated",
+            f"The feed alerts channel {where} was deleted, so feed alerts are off. Pick another channel "
+            f"in Server Settings; until then, the server owner gets a DM when a feed is turned off.")
 
     @staticmethod
     def _entry_label(entry: dict) -> str:
@@ -581,6 +683,49 @@ class FeedCog(commands.Cog):
 
         self.log.info(f"Cleaned up all data for removed guild {guild_id}")
 
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel):
+        """A channel was deleted: turn off, right away, this server's feeds that
+        post there. Counting failed polls instead (as for a locked channel)
+        could take days for a slow feed, and the entries of those polls would
+        be lost. Feeds stay listed, so an admin can move them or delete them.
+        If it was the feed alerts channel, that setting is cleared first, so
+        the alert about those feeds goes to the server owner by DM."""
+        guild_id = _guild_id_of(channel)
+        if guild_id is None:
+            return
+        name = getattr(channel, "name", None)
+        where = f"#{name}" if name else f"(ID {channel.id})"
+        if self.bot.db:
+            try:
+                alerts_channel = await self.bot.db.feeds.get_monitor_channel(guild_id)
+            except Exception:
+                alerts_channel = None
+                self.log.warning("Couldn't read the monitor channel of guild %s", guild_id, exc_info=True)
+            if alerts_channel == channel.id:
+                await self._forget_alerts_channel(guild_id, channel.id, where)
+        cached = self._feeds_cache.get(guild_id, [])
+        # The database rather than the cache: the panel may have moved a feed
+        # to this channel, or renamed it, since the last poll refreshed the cache.
+        feeds = cached
+        if self.bot.db:
+            try:
+                feeds = [self._feed_to_dict(f) for f in
+                         await self.bot.db.feeds.get_guild_feeds(guild_id, enabled_only=True)]
+            except Exception:
+                self.log.warning("Couldn't read the feeds of guild %s after channel %s was deleted; "
+                                 "using the cached list", guild_id, channel.id, exc_info=True)
+        by_id = {f.get("id"): f for f in cached}
+        turned_off = []
+        for feed in feeds:
+            if feed.get("enabled", True) and feed.get("channel_id") == channel.id:
+                if await self._turn_off_for_deleted_channel(guild_id, feed, name, alert=False):
+                    turned_off.append(feed)
+                    if by_id.get(feed.get("id")) is not None:
+                        by_id[feed.get("id")]["enabled"] = False  # so this poll cycle skips it
+        if turned_off:
+            await self._alert_deleted_channel(guild_id, turned_off, where)
+
     # ==========================================
     # Polling Logic
     # ==========================================
@@ -666,6 +811,97 @@ class FeedCog(commands.Cog):
 
             out.append((guild_id, feed_cfg, embeds))
         return out
+
+    async def post_latest(self, guild_id: int, feed_cfg: dict, actor=None,
+                          source: Optional[str] = None) -> dict:
+        """Post the feed's newest entry in its channel now, the way the poller
+        would (category filter, image lookup, colour, Videos setting), so an
+        admin can see a changed feed without waiting for a new entry. It's
+        posted even if it was posted before, and for a disabled feed too (which
+        stays disabled). The /feeds "Post latest" button and the panel's button
+        (through the bot API) call this with a fresh copy of the feed.
+
+        Returns {"ok": bool, "message": str for the admin, "title": str or None}.
+        A post goes to the Log as latest_posted with `actor` (the /feeds user,
+        or the panel user with source "panel"), even if the panel stopped
+        waiting for the answer. Never raises."""
+        name = feed_cfg.get("name") or "the feed"
+        key = (int(guild_id), feed_cfg.get("name"))
+        if key in self._posting_latest:
+            return {"ok": False, "title": None,
+                    "message": "Already posting its latest entry. Wait a moment, then check the channel."}
+        self._posting_latest.add(key)
+        try:
+            return await self._post_latest(guild_id, feed_cfg, actor, source)
+        except Exception as exc:
+            self.log.exception("Manual post of the latest entry of '%s' (guild %s) failed", name, guild_id)
+            return {"ok": False, "title": None,
+                    "message": f"Something went wrong: {feed_events.short_error(exc)}"}
+        finally:
+            self._posting_latest.discard(key)
+
+    async def _post_latest(self, guild_id: int, feed_cfg: dict, actor, source) -> dict:
+        name, url = feed_cfg.get("name"), feed_cfg.get("feed_url")
+        channel, problem = self._delivery_channel(guild_id, feed_cfg)
+        if channel is None:
+            if self._channel_deleted(guild_id, feed_cfg):
+                problem = "its channel was deleted, so pick another channel for it first"
+            self.log.info("Latest entry of '%s' (guild %s) not posted: %s", name, guild_id, problem)
+            return {"ok": False, "title": None, "message": f"Nothing was posted: {problem}."}
+
+        parsed = await rss.fetch_latest(url, await self._get_session())
+        if parsed is None:
+            reason = rss.last_fetch_error.get(url, "no usable response")
+            self.log.info("Latest entry of '%s' (guild %s) not posted: fetch failed: %s",
+                          name, guild_id, reason)
+            return {"ok": False, "title": None,
+                    "message": f"Couldn't fetch the feed ({reason}), so nothing was posted."}
+        if not parsed.entries:
+            return {"ok": False, "title": None,
+                    "message": "The feed has no entries right now, so nothing was posted."}
+
+        embed = await rss.latest_embed(parsed, feed_cfg, guild_id, self.bot.db)
+        if embed is None:
+            cats = rss.category_filter(feed_cfg)
+            why = (f"none of its {len(parsed.entries)} entries is in its categories "
+                   f"({', '.join(sorted(cats))})" if cats else "none of its entries has a link or ID")
+            return {"ok": False, "title": None, "message": f"Nothing was posted: {why}."}
+        title = self._entry_label(embed)
+        if embed.get("being_posted"):  # posting it here too would make two cards
+            self.log.info("Latest entry of '%s' (guild %s) not posted: the poller is posting it", name, guild_id)
+            return {"ok": False, "title": title,
+                    "message": f"“{title}” is being posted by the regular check right now. Look in the "
+                               f"channel in a minute; if it isn't there, try again."}
+
+        poster = self._post_cv2 if feed_cfg.get("cv2") else self._post_embeds
+        posts, updates = await poster(guild_id, feed_cfg, channel, [embed])
+        if posts + updates == 0:
+            try:  # so the poller still posts it (or still sees an edit of it)
+                await rss.undo_latest_mark(self.bot.db, guild_id, embed)
+            except Exception:
+                self.log.warning("Couldn't take back the record of '%s' after a failed manual post",
+                                 embed.get("guid"), exc_info=True)
+            try:
+                gone = feed_cfg.get("id") is not None and await self.bot.db.feeds.get_feed(feed_cfg["id"]) is None
+            except Exception:
+                gone = False
+            if gone:  # the card may be out: the database refused to store it for a deleted feed
+                return {"ok": False, "title": title,
+                        "message": f"The feed was deleted meanwhile, so “{title}” may or may not have been posted."}
+            return {"ok": False, "title": title,  # every other failure is in the Log (post_failed)
+                    "message": f"Couldn't post “{title}”. The reason is in the Log."}
+
+        self.log.info("Posted the latest entry of '%s' (guild %s) by hand: %s", name, guild_id, title)
+        if channel.id not in self._webhook_denied:
+            # Posting as the bot because webhooks are denied stays a failed
+            # delivery for the poller: don't end its streak (or say it's fixed).
+            await self._reset_delivery_failures(guild_id, feed_cfg)
+        await feed_events.record(self.bot.db, guild_id, "info", "latest_posted",
+                                 f"Posted the latest entry by hand: “{title}”.", feed_cfg,
+                                 actor=actor, source=source)
+        how = (" as the bot: it can't create a webhook there (it needs Manage Webhooks)"
+               if channel.id in self._webhook_denied else "")
+        return {"ok": True, "title": title, "message": f"Posted “{title}” in #{channel.name}{how}."}
 
     async def _post_embeds(self, guild_id: int, feed_cfg: dict, channel, embeds: list) -> tuple:
         """Post/update a guild's embeds for one feed. Returns (posts, updates)."""
@@ -1015,18 +1251,25 @@ class FeedCog(commands.Cog):
 
         posts_made = 0
         updates_made = 0
+        deleted_off = {}  # (guild_id, channel_id) -> feeds turned off: one alert each
         for res in results:
             if isinstance(res, Exception):
                 self.log.error(f"Feed URL polling error: {res}")
                 continue
             for guild_id, feed_cfg, embeds in res:
-                if not embeds:
-                    continue
+                if not embeds or not feed_cfg.get("enabled", True):
+                    continue  # (turned off during this cycle, e.g. its channel was deleted)
                 channel, problem = self._delivery_channel(guild_id, feed_cfg)
                 if channel is None:
                     self.log.warning("Feed '%s' (guild %s) not delivered: %s",
                                      feed_cfg.get("name"), guild_id, problem)
-                    await self._record_delivery_failure(guild_id, feed_cfg, problem)
+                    if self._channel_deleted(guild_id, feed_cfg):
+                        # Deleted while the bot was offline (on_guild_channel_delete
+                        # handles the rest): off now, as if it had seen it happen.
+                        if await self._turn_off_for_deleted_channel(guild_id, feed_cfg, alert=False):
+                            deleted_off.setdefault((guild_id, feed_cfg.get("channel_id")), []).append(feed_cfg)
+                    else:
+                        await self._record_delivery_failure(guild_id, feed_cfg, problem)
                     continue
                 if feed_cfg.get("cv2"):
                     p, u = await self._post_cv2(guild_id, feed_cfg, channel, embeds)
@@ -1048,6 +1291,9 @@ class FeedCog(commands.Cog):
                 else:
                     await self._reset_delivery_failures(guild_id, feed_cfg)
 
+        for (guild_id, channel_id), feeds in deleted_off.items():
+            await self._alert_deleted_channel(guild_id, feeds, f"(ID {channel_id})")
+
         if posts_made > 0 or updates_made > 0:
             self.log.info(f"Completed: {posts_made} new posts, {updates_made} updates")
         self.log.debug("Poll cycle done in %.1fs", asyncio.get_running_loop().time() - started)
@@ -1067,24 +1313,34 @@ class FeedCog(commands.Cog):
             return None, f"channel {channel_id} belongs to another server"
         return channel, None
 
+    def _channel_deleted(self, guild_id: int, feed_cfg: dict) -> bool:
+        """True only when the feed's channel is certainly gone (_channel_gone)."""
+        return self._channel_gone(guild_id, feed_cfg.get("channel_id"))
+
+    def _channel_gone(self, guild_id: int, channel_id) -> bool:
+        """True only when a channel of this server is certainly deleted: no
+        server the bot is in has it, and this server is loaded and available.
+        (While a server is unavailable, as in a Discord outage, its channels
+        are missing too: that stays an ordinary failed delivery.)"""
+        if not channel_id or self.bot.get_channel(channel_id) is not None:
+            return False
+        guild = self.bot.get_guild(int(guild_id))
+        return guild is not None and not getattr(guild, "unavailable", False)
+
     async def _post_via_bot_single(self, channel, embed, feed_cfg, name) -> Optional[discord.Message]:
-        """Post single embed via bot with thread button"""
-        try:
-            # discord.py 2 removed Embed.Empty; None means "not set".
-            embed.set_author(name=name or "Feed", icon_url=feed_cfg.get("avatar_url") or None)
+        """Post single embed via bot with thread button. Raises if Discord
+        refuses it, so _post_embeds records why (post_failed), as for CV2."""
+        # discord.py 2 removed Embed.Empty; None means "not set".
+        embed.set_author(name=name or "Feed", icon_url=feed_cfg.get("avatar_url") or None)
 
-            view = discord.ui.View()
-            view.add_item(discord.ui.Button(
-                label="Start Thread",
-                style=discord.ButtonStyle.primary,
-                custom_id=f"thread_{name}_{hash(embed.url or embed.title or 'unknown')}"
-            ))
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(
+            label="Start Thread",
+            style=discord.ButtonStyle.primary,
+            custom_id=f"thread_{name}_{hash(embed.url or embed.title or 'unknown')}"
+        ))
 
-            msg = await channel.send(embed=embed, view=view)
-            return msg
-        except Exception:
-            self.log.exception(f"Failed to post embed for {name}")
-            return None
+        return await channel.send(embed=embed, view=view)
 
     # ==========================================
     # Background Tasks

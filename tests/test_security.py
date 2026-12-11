@@ -87,6 +87,17 @@ async def main():
     check(msg is not None and chan.sent["embed"].author.name == "My Feed",
           "posts (no more discord.Embed.Empty AttributeError)")
 
+    class Locked:
+        async def send(self, **kw):
+            raise discord.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"), "Missing Permissions")
+
+    try:
+        await FeedCog._post_via_bot_single(stub, Locked(), discord.Embed(title="T"), {"avatar_url": None}, "F")
+        raised = False
+    except discord.Forbidden:
+        raised = True
+    check(raised, "a refusal is raised, so _post_embeds puts the reason in the Log (post_failed)")
+
     print("black stays black")
     seen = {}
     orig = feeds_cv2.build_entry_view

@@ -288,6 +288,74 @@ async def fetch_parsed(url: str, session: aiohttp.ClientSession, db):
     return parsed
 
 
+async def fetch_latest(url: str, session: aiohttp.ClientSession):
+    """Fetch a feed in full right now, for posting its newest entry by hand
+    (FeedCog.post_latest): no conditional GET, and the poller's cache and
+    health counts are left alone. The parse, or None (why: last_fetch_error)."""
+    result = await _fetch_feed(url, session, force=True)
+    if result is NOT_MODIFIED:
+        return _fetch_error(url, "304 Not Modified to an unconditional request")
+    return result[0] if result else None
+
+
+# A posted_entries row without a message, recorded less than this long ago, is
+# an entry the poller is posting right now: it records entries before posting
+# them, and posts only after every feed of the cycle is fetched.
+BEING_POSTED = timedelta(minutes=5)
+
+
+async def latest_embed(parsed, feed_cfg: Dict[str, Any], guild_id: int, db) -> Optional[Dict[str, Any]]:
+    """The embed for the feed's newest entry that passes its category filter,
+    for posting it by hand: unlike extract_new_embeds, no max_items or age
+    limit, and it's returned even if this server has posted it before (an admin
+    checking a changed feed wants to see it). Recorded as posted, with its
+    content hash, before it's posted, so the poller won't post it too;
+    undo_latest_mark takes that back if the post fails.
+    If the poller recorded that entry moments ago and hasn't posted it yet,
+    {"being_posted": True, "title", "guid"} instead, and nothing is recorded.
+    None if no entry matches the filter (or none has an ID or link)."""
+    wanted = category_filter(feed_cfg)
+    url = feed_cfg.get("feed_url", "")
+    for entry in parsed.entries:
+        if not _entry_matches_categories(entry, wanted):
+            continue
+        guid = entry.get("id") or entry.get("link") or entry.get("url")
+        if not guid:
+            continue
+        guid = _normalize_guid(guid, url)
+        entry_link = entry.get("link") or entry.get("url")
+        stored = await db.feeds.get_entry(guild_id, guid)
+        if (stored is not None and stored.message_id is None and stored.posted_at is not None
+                and datetime.now(timezone.utc) - stored.posted_at < BEING_POSTED):
+            return {"being_posted": True, "title": entry.get("title"), "entry_link": entry_link, "guid": guid}
+        # find_thumbnail fetches pages with blocking requests: not on the event loop.
+        embed = await asyncio.to_thread(_create_embed, entry, feed_cfg)
+        content_hash = _create_content_hash(entry)
+        embed.update(guid=guid, entry_link=entry_link, is_update=False,
+                     _undo={"hash": content_hash,
+                            "before": (stored.content_hash, stored.posted_at) if stored is not None else None})
+        await db.feeds.mark_entry_posted(guild_id, guid, content_hash=content_hash, entry_link=entry_link)
+        log.debug("%s (guild %s): latest entry for a manual post: %s",
+                  feed_cfg.get("name"), guild_id, guid)
+        return embed
+    return None
+
+
+async def undo_latest_mark(db, guild_id: int, embed: Dict[str, Any]) -> None:
+    """Take back what latest_embed recorded, after the post failed: an entry
+    this server never had is forgotten (so the poller still posts it), one it
+    had gets its hash and time back (so the poller still sees an edit). Left
+    alone if something posted or changed it meanwhile."""
+    undo, guid = embed.get("_undo"), embed.get("guid")
+    if not undo or not guid:
+        return
+    if undo["before"] is None:
+        await db.feeds.forget_unposted_entry(guild_id, guid)
+    else:
+        old_hash, old_time = undo["before"]
+        await db.feeds.restore_entry(guild_id, guid, old_hash, old_time, if_hash=undo["hash"])
+
+
 async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db) -> List[Dict[str, Any]]:
     """Per-guild posting decision against an already-parsed feed.
 

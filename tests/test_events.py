@@ -17,6 +17,7 @@ import discord
 from cogs.feeds import FeedCog
 from core import feed_events
 from core.feeds_config import FAILURE_THRESHOLD
+from db.models import Feed as FeedRow
 
 ok_count = 0
 
@@ -57,6 +58,37 @@ class Feeds:
 
     async def get_monitor_channel(self, guild_id):
         return self.monitor
+
+    async def clear_monitor_channel(self, guild_id, channel_id):
+        if self.monitor != channel_id:
+            return False
+        self.order.append("clear_monitor:%s" % channel_id)
+        self.monitor = None
+        return True
+
+
+# The alert path: feed alerts channel, else a DM to the server owner.
+ALERT_METHODS = ("_notify_monitor", "_send_alert", "_post_in_alerts_channel", "_dm_owner",
+                 "_channel_gone", "_forget_alerts_channel", "_alert_deleted_channel")
+
+
+def bind(stub, *names):
+    """Attach FeedCog's methods `names`, and the alert path's, to a stub."""
+    for name in names + ALERT_METHODS:
+        setattr(stub, name, types.MethodType(getattr(FeedCog, name), stub))
+    return stub
+
+
+class Owner:
+    """The server owner: DMs land in `sent`; `fail` = DMs closed."""
+    def __init__(self, fail=False):
+        self.sent, self.fail = [], fail
+
+    async def send(self, content=None, **kw):
+        if self.fail:
+            raise discord.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"),
+                                    "Cannot send messages to this user")
+        self.sent.append((content, kw))
 
 
 class Channel:
@@ -101,8 +133,7 @@ async def main():
     db = types.SimpleNamespace(events=events, feeds=Feeds(order, monitor=77))
     stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel=channels.get),
                                  stats={}, _feeds_cache={1: [{"name": "F"}]})
-    stub._evict_feed = types.MethodType(FeedCog._evict_feed, stub)
-    stub._notify_monitor = types.MethodType(FeedCog._notify_monitor, stub)
+    bind(stub, "_evict_feed", "_turn_off_feed")
     cfg = {"id": 9, "name": "F", "channel_id": 5, "enabled": True}
     reason = "channel 5 doesn't exist or the bot can't see it"
     for _ in range(FAILURE_THRESHOLD):
@@ -139,7 +170,7 @@ async def main():
     alerts = Channel(77, 1)
     stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get),
                                  stats={}, _feeds_cache={})
-    stub._notify_monitor = types.MethodType(FeedCog._notify_monitor, stub)
+    bind(stub, "_turn_off_feed")
     cfg = {"id": 9, "name": "F", "enabled": True}
     for _ in range(FAILURE_THRESHOLD + 1):
         await FeedCog._record_delivery_failure(stub, 1, cfg, reason)
@@ -153,7 +184,7 @@ async def main():
     db = types.SimpleNamespace(events=events, feeds=Feeds([], monitor=77))
     stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get),
                                  stats={1: {"F": {"delivery_failures": 0}}})
-    stub._notify_monitor = types.MethodType(FeedCog._notify_monitor, stub)
+    bind(stub)
     cfg = {"id": 9, "name": "F"}
     await FeedCog._reset_delivery_failures(stub, 1, cfg)
     check(not events.rows and not alerts.sent, "a normal successful poll records nothing")
@@ -166,6 +197,251 @@ async def main():
     await FeedCog._reset_delivery_failures(stub, 1, {"name": "evicted"})
     check(len(events.rows) == 1, "a feed without stats (evicted meanwhile) is skipped")
 
+    print("a feed's channel is deleted: the feed is turned off at once, and admins are told what to do")
+    other_server = Channel(88, 2)
+
+    def row(fid, name, channel_id, enabled=True, guild_id=1):
+        return FeedRow(id=fid, guild_id=guild_id, name=name, feed_url="https://ex/" + name,
+                       channel_id=channel_id, embed_template={"cv2": True}, enabled=enabled)
+
+    def channel_cog(cached_rows, db_rows=None, db_fails=False, fail_disable=False,
+                    guilds=None, channels=None, monitor=77, owner=None):
+        """A FeedCog stub: `cached_rows` in its cache, `db_rows` in the database
+        (default: the same), server 1 loaded with the alerts channel `monitor`
+        (77) and its owner `stub.owner` (user 42)."""
+        alerts = Channel(77, 1)
+        order, events = [], Events()
+        repo = Feeds(order, monitor=monitor, fail_disable=fail_disable)
+        rows = cached_rows if db_rows is None else db_rows
+
+        async def get_guild_feeds(gid, enabled_only=False):
+            order.append("db_read")
+            if db_fails:
+                raise RuntimeError("pool closed")
+            return [r for r in rows if r.guild_id == gid and (r.enabled or not enabled_only)]
+
+        repo.get_guild_feeds = get_guild_feeds
+        chans = {77: alerts, 88: other_server} if channels is None else channels
+        servers = ({1: types.SimpleNamespace(id=1, unavailable=False, owner_id=42, name="Test *server*")}
+                   if guilds is None else guilds)
+        the_owner = owner or Owner()
+        stub = types.SimpleNamespace(
+            log=log, stats={}, owner=the_owner,
+            bot=types.SimpleNamespace(db=types.SimpleNamespace(events=events, feeds=repo),
+                                      get_channel=chans.get, get_guild=servers.get,
+                                      get_user={42: the_owner}.get))
+        bind(stub, "_feed_to_dict", "_turn_off_feed", "_turn_off_for_deleted_channel",
+             "_record_delivery_failure", "_channel_deleted", "_delivery_channel")
+        stub._feeds_cache = {}
+        for r in cached_rows:
+            stub._feeds_cache.setdefault(r.guild_id, []).append(stub._feed_to_dict(r))
+        return stub, order, events, alerts
+
+    def cached(stub, name, guild_id=1):
+        return next(f for f in stub._feeds_cache[guild_id] if f["name"] == name)
+
+    deleted = types.SimpleNamespace(id=5, name="game_deals", guild=types.SimpleNamespace(id=1))
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5), row(10, "Anime", 6),
+                                       row(11, "Old", 5, enabled=False)])
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check([o for o in order if o != "db_read"] == ["disable:9"],
+          "only the enabled feed that posted there is turned off, never deleted: %s" % order)
+    check(cached(stub, "Giveaways")["enabled"] is False and cached(stub, "Anime")["enabled"] is True,
+          "the cached feed is off now (this poll skips it) and stays listed; the other feed is untouched")
+    check([(r["kind"], r["level"], r["feed_id"]) for r in events.rows] == [("feed_auto_disabled", "error", 9)],
+          "one feed_auto_disabled error in the Log, no failed-delivery countdown: %s" % events.rows)
+    msg = events.rows[0]["message"]
+    check("#game_deals was deleted" in msg and "Pick another channel" in msg and "/feeds or here" in msg
+          and "delete the feed" in msg, "the Log says why, and to move it or delete it: " + msg)
+    check(len(alerts.sent) == 1, "one alert in the feed alerts channel: %r" % alerts.sent)
+    alert = alerts.sent[0][0]
+    check(alert.startswith("⛔ **Giveaways** turned off") and "#game\\_deals was deleted" in alert
+          and "Pick another channel" in alert and "/feeds or the web panel" in alert
+          and "delete the feed" in alert,
+          "the alert says why (channel name escaped), and to move it or delete it: " + alert)
+    check(alerts.sent[0][1].get("allowed_mentions") is not None, "the alert pings no one")
+
+    print("the panel moved a feed to that channel since the last poll")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 6)], db_rows=[row(9, "Giveaways", 5)])
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(order == ["db_read", "disable:9"] and cached(stub, "Giveaways")["enabled"] is False,
+          "the database's channel counts, not the cache's: %s" % order)
+
+    print("the database can't be read: the cached list is used")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], db_fails=True)
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check("disable:9" in order and len(alerts.sent) == 1, "still turned off, with an alert: %s" % order)
+
+    print("turning it off fails: nothing claims it's off")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], fail_disable=True)
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(cached(stub, "Giveaways")["enabled"] is True and not events.rows and not alerts.sent,
+          "still on, no Log entry or alert (the next poll tries again)")
+
+    print("channels of other servers, and DMs, change nothing")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)])
+    await FeedCog.on_guild_channel_delete(stub, types.SimpleNamespace(
+        id=5, name="x", guild=types.SimpleNamespace(id=2)))
+    await FeedCog.on_guild_channel_delete(stub, types.SimpleNamespace(id=5, name="dm", guild=None))
+    check("disable:9" not in order and cached(stub, "Giveaways")["enabled"] is True and not alerts.sent,
+          "a deleted channel only affects feeds of its own server: %s" % order)
+
+    print("deleted while the bot was offline: the next poll with new entries turns it off")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)])
+    check(stub._channel_deleted(1, {"channel_id": 5}), "server loaded and available, channel gone: deleted")
+    check(not stub._channel_deleted(1, {"channel_id": 88}),
+          "a channel of another server isn't 'deleted' (that stays a refused delivery)")
+    check(not stub._channel_deleted(1, {"channel_id": None}), "no channel ID: not 'deleted'")
+    outage, *_ = channel_cog([], guilds={1: types.SimpleNamespace(id=1, unavailable=True)})
+    check(not outage._channel_deleted(1, {"channel_id": 5}), "server unavailable (outage): not 'deleted'")
+    unloaded, *_ = channel_cog([], guilds={})
+    check(not unloaded._channel_deleted(1, {"channel_id": 5}), "server not loaded: not 'deleted'")
+
+    async def run_poll(stub):
+        async def none(*a):
+            return None
+
+        async def one_new_entry(url, consumers, session):
+            return [(gid, cfg, [{"title": "Free game"}]) for gid, cfg, _ in consumers]
+
+        stub._refresh_configs_from_db, stub._get_session, stub._poll_url = none, none, one_new_entry
+        await FeedCog.poll_loop.coro(stub)
+
+    await run_poll(stub)
+    check(cached(stub, "Giveaways")["enabled"] is False
+          and [r["kind"] for r in events.rows] == ["feed_auto_disabled"]
+          and "(ID 5) was deleted" in events.rows[0]["message"]
+          and "delete the feed" in events.rows[0]["message"],
+          "turned off at the first poll, not after %d: %s" % (FAILURE_THRESHOLD, events.rows))
+    check(len(alerts.sent) == 1 and "(ID 5) was deleted" in alerts.sent[0][0], "with an alert")
+    await run_poll(stub)
+    check(len(events.rows) == 1, "a feed that's off isn't polled again")
+
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5), row(10, "Deals", 5)], monitor=None)
+    await run_poll(stub)
+    check(order.count("disable:9") == 1 and order.count("disable:10") == 1 and len(stub.owner.sent) == 1
+          and "**Giveaways** and **Deals** were turned off" in stub.owner.sent[0][0],
+          "two feeds of one channel deleted offline: one alert (here one DM), not two: %r" % stub.owner.sent)
+
+    print("deleted while a poll was fetching the feed")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)])
+
+    async def none(*a):
+        return None
+
+    async def deleted_mid_fetch(url, consumers, session):
+        await FeedCog.on_guild_channel_delete(stub, deleted)
+        return [(gid, cfg, [{"title": "Free game"}]) for gid, cfg, _ in consumers]
+
+    stub._refresh_configs_from_db, stub._get_session, stub._poll_url = none, none, deleted_mid_fetch
+    await FeedCog.poll_loop.coro(stub)
+    check(order.count("disable:9") == 1 and len(events.rows) == 1 and len(alerts.sent) == 1,
+          "turned off once, one Log entry and one alert: %s, %d alerts" % (order, len(alerts.sent)))
+
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)],
+                                      guilds={1: types.SimpleNamespace(id=1, unavailable=True)})
+    await run_poll(stub)
+    check(cached(stub, "Giveaways")["enabled"] is True
+          and [r["kind"] for r in events.rows] == ["delivery_failed"]
+          and "(1/%d)" % FAILURE_THRESHOLD in events.rows[0]["message"],
+          "during an outage it's an ordinary failed delivery (1/%d), still on" % FAILURE_THRESHOLD)
+
+    print("several feeds in the deleted channel: one alert names them all")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5), row(10, "Deals", 5), row(12, "Free", 5)])
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(sorted(o for o in order if o.startswith("disable")) == ["disable:10", "disable:12", "disable:9"]
+          and [r["kind"] for r in events.rows] == ["feed_auto_disabled"] * 3,
+          "each feed is turned off, with its own Log entry: %s" % order)
+    check(len(alerts.sent) == 1 and alerts.sent[0][0].startswith("⛔ **Giveaways**, **Deals** and **Free** were turned off")
+          and "#game\\_deals was deleted" in alerts.sent[0][0] and "Pick another channel for them" in alerts.sent[0][0],
+          "one alert, not one per feed: %r" % [a[0] for a in alerts.sent])
+
+    print("renamed in the panel since the last poll: the alert uses the current name")
+    stub, order, events, alerts = channel_cog([row(9, "Old name", 5)], db_rows=[row(9, "New name", 5)])
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(events.rows[0]["feed_name"] == "New name" and alerts.sent[0][0].startswith("⛔ **New name**"),
+          "the Log entry and alert name the feed as the database has it: %s" % events.rows[0]["feed_name"])
+    check(cached(stub, "Old name")["enabled"] is False, "and the cached entry is off too, so this poll skips it")
+
+    print("no feed alerts channel: the server owner gets a DM when a feed is turned off")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], monitor=None)
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(len(stub.owner.sent) == 1, "one DM to the owner: %r" % stub.owner.sent)
+    dm, kw = stub.owner.sent[0]
+    check(dm.startswith("⛔ **Giveaways** turned off") and "#game\\_deals was deleted" in dm
+          and "Pick another channel" in dm, "the DM says what happened and what to do: " + dm)
+    check("owner of **Test \\*server\\***" in dm and "Server Settings" in dm,
+          "and why they get it (server name escaped), and how to get alerts in a channel instead")
+    check(kw.get("allowed_mentions") is not None and not kw["allowed_mentions"].everyone
+          and kw.get("suppress_embeds") is True, "it pings no one and unfurls nothing")
+
+    cfg = {"id": 9, "name": "F", "channel_id": 6, "enabled": True}
+    stub, order, events, alerts = channel_cog([row(9, "F", 6)], monitor=None)
+    for _ in range(FAILURE_THRESHOLD):
+        await FeedCog._record_delivery_failure(stub, 1, cfg, "nothing could be posted")
+    check(len(stub.owner.sent) == 1 and "failed deliveries in a row" in stub.owner.sent[0][0],
+          "turned off after failed deliveries: a DM too, but not for the warnings before it")
+
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], monitor=None)
+    await FeedCog._reset_delivery_failures(stub, 1, {"id": 9, "name": "Giveaways"})
+    stub.stats = {1: {"Giveaways": {"delivery_failures": 2}}}
+    await FeedCog._reset_delivery_failures(stub, 1, {"id": 9, "name": "Giveaways"})
+    check(stub.owner.sent == [], "recoveries and warnings never DM the owner")
+
+    closed = Owner(fail=True)
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], monitor=None, owner=closed)
+    rec = Records()
+    log.addHandler(rec)
+    try:
+        await FeedCog.on_guild_channel_delete(stub, deleted)
+    finally:
+        log.removeHandler(rec)
+    check("disable:9" in order and any("owner of guild 1" in r.getMessage() for r in rec.records
+                                       if r.levelno == logging.WARNING),
+          "DMs closed: still turned off, and a warning (no exception)")
+    check(not any("42" in r.getMessage() for r in rec.records), "the log names the server, not the owner's ID")
+
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], monitor=None)
+    fetched = Owner()
+
+    async def fetch_user(uid):
+        return fetched if uid == 42 else None
+
+    stub.bot.get_user, stub.bot.fetch_user = {}.get, fetch_user
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(len(fetched.sent) == 1, "an owner who isn't cached is fetched (no members intent)")
+
+    print("the feed alerts channel itself is deleted")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 5)], monitor=5)
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(order.index("clear_monitor:5") < order.index("disable:9"),
+          "the setting is cleared first: %s" % order)
+    check([(r["kind"], r["level"]) for r in events.rows] == [("settings_updated", "warning"),
+                                                              ("feed_auto_disabled", "error")]
+          and "#game_deals was deleted" in events.rows[0]["message"]
+          and "Server Settings" in events.rows[0]["message"] and "DM" in events.rows[0]["message"],
+          "the Log says the alerts channel is gone and what happens now: %s" % events.rows[0]["message"])
+    check(len(stub.owner.sent) == 1 and stub.owner.sent[0][0].startswith("⛔ **Giveaways**"),
+          "so the alert about the feed goes to the owner instead of nowhere")
+
+    stub, order, events, alerts = channel_cog([], monitor=5)
+    await FeedCog.on_guild_channel_delete(stub, deleted)
+    check(order == ["clear_monitor:5", "db_read"] and [r["kind"] for r in events.rows] == ["settings_updated"]
+          and stub.owner.sent == [], "with no feeds there: cleared and logged, no DM")
+
+    print("the alerts channel was deleted while the bot was offline")
+    stub, order, events, alerts = channel_cog([row(9, "Giveaways", 6)], monitor=99, channels={})
+    sent = await FeedCog._notify_monitor(stub, 1, {"name": "Giveaways"}, "⛔", "turned off: x.",
+                                         owner_fallback=True)
+    check(sent and order == ["clear_monitor:99"] and [r["kind"] for r in events.rows] == ["settings_updated"]
+          and "(ID 99) was deleted" in events.rows[0]["message"] and len(stub.owner.sent) == 1,
+          "found at the next alert: cleared, logged, and the alert goes to the owner: %s" % order)
+    stub, order, events, alerts = channel_cog([], monitor=99, channels={},
+                                              guilds={1: types.SimpleNamespace(id=1, unavailable=True, owner_id=42,
+                                                                               name="x")})
+    await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "⚠️", "y")
+    check(order == [] and events.rows == [], "during an outage the setting is kept")
+
     print("monitor notices stay in the feed's own server")
     for label, monitor, chans in [
         ("no monitor channel set", None, {}),
@@ -174,18 +450,19 @@ async def main():
     ]:
         events = Events()
         db = types.SimpleNamespace(events=events, feeds=Feeds([], monitor=monitor))
-        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel=chans.get))
-        await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
-        check(all(not c.sent for c in chans.values()), "nothing posted: " + label)
+        stub = bind(types.SimpleNamespace(log=log, bot=types.SimpleNamespace(
+            db=db, get_channel=chans.get, get_guild={}.get)))
+        posted = await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
+        check(all(not c.sent for c in chans.values()) and posted is False, "nothing posted: " + label)
     rec = Records()
     log.addHandler(rec)
     try:
         locked = Channel(77, 1, fail=True)
         db = types.SimpleNamespace(feeds=Feeds([], monitor=77))
-        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: locked}.get))
+        stub = bind(types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: locked}.get)))
         await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
         slow = Channel(77, 1, fail="network")
-        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: slow}.get))
+        stub = bind(types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: slow}.get)))
         await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
         broken = types.SimpleNamespace(get_monitor_channel=None)
 
@@ -193,7 +470,7 @@ async def main():
             raise RuntimeError("pool closed")
 
         broken.get_monitor_channel = boom
-        stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=types.SimpleNamespace(feeds=broken)))
+        stub = bind(types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=types.SimpleNamespace(feeds=broken))))
         await FeedCog._notify_monitor(stub, 1, {"name": "F"}, "!", "x")
     finally:
         log.removeHandler(rec)
@@ -201,7 +478,7 @@ async def main():
           "a locked channel, a network timeout or a database error is a warning, never an exception")
     alerts = Channel(77, 1)
     db = types.SimpleNamespace(feeds=Feeds([], monitor=77))
-    stub = types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get))
+    stub = bind(types.SimpleNamespace(log=log, bot=types.SimpleNamespace(db=db, get_channel={77: alerts}.get)))
     await FeedCog._notify_monitor(stub, 1, {"name": "*Bold* @everyone"}, "!", "y" * 3000)
     check(len(alerts.sent[0][0]) <= 2000 and "\\*Bold\\*" in alerts.sent[0][0],
           "the feed name is escaped and the notice fits one message")

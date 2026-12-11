@@ -150,11 +150,39 @@ def _fetch_og_image_from_url(url: str) -> Optional[str]:
     
     return None
 
+
+# Feeds whose entry pages all share one site-wide og:image, while the entry's
+# own text links to a page with the item's picture. IsThereAnyDeal giveaways:
+# every /giveaways/<id>/ page has the same "Giveaways" banner (1200x630, so it
+# isn't caught as a placeholder), but the entry links the game's ITAD page,
+# whose og:image is the game's banner.
+# (entry link pattern, pattern of the linked page to take the og:image from)
+_LINKED_IMAGE_PAGES = (
+    (re.compile(r'https?://(?:www\.)?isthereanydeal\.com/giveaways/', re.IGNORECASE),
+     re.compile(r'https?://(?:www\.)?isthereanydeal\.com/game/[^/\s"\'<>]+/(?:info/)?', re.IGNORECASE)),
+)
+
+
+def _linked_page_image(entry: Any, entry_url: str) -> Optional[str]:
+    """og:image of the page the entry's text links to (_LINKED_IMAGE_PAGES feeds only)."""
+    for link_re, page_re in _LINKED_IMAGE_PAGES:
+        if not link_re.match(entry_url):
+            continue
+        texts = [entry.get('summary', ''), entry.get('description', '')]
+        texts += [c.get('value', '') for c in (entry.get('content') or [])]
+        for text in texts:
+            m = page_re.search(str(text or ''))
+            if m:
+                return _fetch_og_image_from_url(m.group(0))
+    return None
+
+
 def find_thumbnail(entry: Any) -> Optional[str]:
     """
     Try to find a thumbnail image for an RSS entry.
     Order of precedence:
-      1. OpenGraph image from the entry URL (NEW)
+      1. OpenGraph image from the entry URL (for _LINKED_IMAGE_PAGES feeds,
+         first from the page the entry's text links to)
       2. media_thumbnail
       3. media_content
       4. enclosures
@@ -168,7 +196,7 @@ def find_thumbnail(entry: Any) -> Optional[str]:
     entry_url = entry.get('link') or entry.get('url')
     # Also skip X posts: x.com pages are JS-only, and the post is shown via FxEmbed.
     if entry_url and "bsky.app/profile" not in entry_url and not is_x_status(entry_url):
-        og_image = _fetch_og_image_from_url(entry_url)
+        og_image = _linked_page_image(entry, entry_url) or _fetch_og_image_from_url(entry_url)
         if og_image:
             return og_image
     

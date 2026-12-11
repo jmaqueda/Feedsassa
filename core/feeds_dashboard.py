@@ -175,8 +175,45 @@ class FeedDetailLayout(discord.ui.LayoutView):
         row2 = discord.ui.ActionRow()
         row2.add_item(_CategoriesButton(cog, feed))
         row2.add_item(_VideosButton(cog, feed))
+        row2.add_item(_PostLatestButton(cog, feed["name"]))
         container.add_item(row2)
         self.add_item(container)
+
+
+class _PostLatestButton(discord.ui.Button):
+    """Post the feed's newest entry in its channel now (FeedCog.post_latest),
+    to see a changed feed without waiting for a new entry."""
+
+    def __init__(self, cog, feed_name: str):
+        super().__init__(label="📨 Post latest", style=discord.ButtonStyle.secondary)
+        self.cog = cog
+        self.feed_name = feed_name
+
+    async def callback(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        # The database's copy: the panel may have changed the feed meanwhile.
+        try:
+            feed = await self.cog.get_feed_fresh(interaction.guild.id, self.feed_name)
+        except Exception:
+            self.cog.log.warning("Post latest: couldn't read feed '%s' of guild %s",
+                                 self.feed_name, interaction.guild.id, exc_info=True)
+            await interaction.followup.send(
+                view=notice_view("❌ **The database can't be read right now.** Nothing was posted; "
+                                 "try again in a minute.", RED), ephemeral=True)
+            return
+        if feed is None:
+            await interaction.followup.send(
+                view=notice_view(f"❌ **`{self.feed_name}` doesn't exist any more** (renamed or removed?). "
+                                 "Open /feeds again.", RED), ephemeral=True)
+            return
+        result = await self.cog.post_latest(interaction.guild.id, feed, actor=interaction.user)
+        text = discord.utils.escape_markdown(result["message"])
+        head = "✅ **Posted the latest entry**" if result["ok"] else "❌ **The latest entry wasn't posted**"
+        await interaction.followup.send(view=notice_view(f"{head}\n{text}", GREEN if result["ok"] else RED),
+                                        ephemeral=True)
 
 
 def _feed_color(feed: dict) -> int:

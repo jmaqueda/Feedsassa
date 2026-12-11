@@ -2,13 +2,15 @@
 
 Shares the bot's asyncio event loop. Exposes the Discord-dependent endpoints
 the panel can't serve from the database alone: a server's text channels,
-whether a user is still an admin there, and sending a feedback reply by DM.
+whether a user is still an admin there, sending a feedback reply by DM, and
+posting a feed's latest entry now.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+import types
 from typing import Any
 
 import discord
@@ -186,6 +188,45 @@ async def handle_dm(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def handle_post_latest(request: web.Request) -> web.Response:
+    """POST /api/bot/guild/{guild_id}/feeds/{feed_id}/post-latest
+
+    The panel's "Post latest" button: post the feed's newest entry in its
+    channel now (FeedCog.post_latest). The panel has checked the user is an
+    admin of that server and sends {"actor_id", "actor_name"}: the bot writes
+    the Log entry with them (source "panel"), so it's there even if the panel
+    stopped waiting. 200 with {"ok", "message", "title"} whether or not it
+    posted; 404 for a feed that isn't in that server.
+    """
+    bot = request.app["bot"]
+    try:
+        guild_id = int(request.match_info["guild_id"])
+        feed_id = int(request.match_info["feed_id"])
+    except (ValueError, KeyError):
+        return web.json_response({"ok": False, "error": "invalid id"}, status=400)
+    cog = bot.get_cog("FeedCog")
+    db = getattr(bot, "db", None)
+    if cog is None or db is None:
+        return web.json_response({"ok": False, "error": "the bot isn't ready yet"}, status=503)
+    try:
+        feed = await db.feeds.get_feed(feed_id)
+    except Exception as exc:
+        log.warning("Post latest: reading feed %s failed: %r", feed_id, exc)
+        return web.json_response({"ok": False, "error": "couldn't read the feed"}, status=503)
+    if feed is None or feed.guild_id != guild_id:  # never another server's feed
+        return web.json_response({"ok": False, "error": "feed not found"}, status=404)
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except Exception:  # not JSON: post anyway, the Log entry just has no name
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    actor_id = str(body.get("actor_id") or "")
+    actor = (types.SimpleNamespace(id=int(actor_id), name=str(body.get("actor_name") or "")[:100] or None)
+             if actor_id.isdigit() else None)
+    result = await cog.post_latest(guild_id, cog._feed_to_dict(feed), actor=actor, source="panel")
+    return web.json_response(result)
+
+
 # ── App factory ──────────────────────────────────────────────────────────
 
 def create_app(bot: Any) -> web.Application:
@@ -195,6 +236,7 @@ def create_app(bot: Any) -> web.Application:
     app.router.add_post("/api/bot/dm", handle_dm)
     app.router.add_get("/api/bot/guild/{guild_id}/channels", handle_guild_channels)
     app.router.add_get("/api/bot/guild/{guild_id}/admin/{user_id}", handle_guild_admin)
+    app.router.add_post("/api/bot/guild/{guild_id}/feeds/{feed_id}/post-latest", handle_post_latest)
 
     return app
 

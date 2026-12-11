@@ -28,9 +28,10 @@ and the bot's messages still use the original name.
 | | |
 |---|---|
 | **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts (each feed's Videos setting can turn it off). Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
-| **Feed health** | Fetch failures are counted per feed. A feed whose channel is gone or locked is turned off after 3 failed deliveries in a row, and can be enabled again once it's fixed. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. |
+| **Feed health** | Fetch failures are counted per feed. A feed whose channel is deleted is turned off at once; one whose channel is locked, after 3 failed deliveries in a row. Either way it stays listed, so you can move it to another channel and enable it again, or delete it. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. Without one (or if it's deleted), the server owner gets a DM when a feed is turned off. |
 | **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel; the panel shows the whole conversation, and a user's answer marks the feedback unread again. |
 | **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, videos, enable/disable), handle feedback, and read the **Log**. |
+| **Post latest** | A button in `/feeds` and the panel posts a feed's newest entry in its channel right away, the way the bot would. Use it to see a feed you just changed without waiting for a new entry. If the post fails, the bot still posts that entry later as usual. |
 | **Log** | Per server: feed problems the bot hit (failed fetches with the reason, failed deliveries, posting errors, feeds turned off, recoveries) and every change admins make in `/feeds` or the panel, with who did it and where. Filter by problems or changes. |
 
 ## Screenshots
@@ -50,7 +51,7 @@ and the bot's messages still use the original name.
 
 | Command | Who | What |
 |---|---|---|
-| `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, videos, channel, enable/disable, remove |
+| `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, videos, channel, enable/disable, post latest, remove |
 | `/feedback` | Everyone | Send feedback to the server admins and the bot owner |
 | `/help` | Everyone | Command list, with links to the source and the web panel |
 
@@ -58,7 +59,7 @@ and the bot's messages still use the original name.
 
 - **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called. Crosspost (publishing a feed's posts in an announcement channel) is gone too: no feed used it, it stopped working after every bot restart, and it needed the Manage Messages permission.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
-- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
+- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
   - Feed card Feedback buttons work after a restart.
   - Feeds that fail with HTTP errors count as failing.
@@ -68,6 +69,9 @@ and the bot's messages still use the original name.
   - All slash commands, `/help` included, are now offered in servers only. Through User Install or in DMs, `/feeds` and `/feedback` showed up but couldn't work.
   - A fresh database install works (the missing unique constraint is back).
   - A feed that can't deliver is turned off instead of deleted, so its settings aren't lost.
+  - Deleting a feed's channel turns the feed off right away, with a Log entry and an alert that say to pick another channel or delete the feed. Before, it took 3 polls with new entries (days, for a slow feed), and those entries were lost. Several feeds in that channel get one alert. Without a usable alerts channel, the server owner gets the alert by DM, and deleting the alerts channel itself clears that setting.
+  - Legacy (non-CV2) feeds posting as the bot now record why a post failed in the Log, as CV2 feeds do.
+  - IsThereAnyDeal giveaway cards show the game's image instead of the site's generic Giveaways banner.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
   - `/feeds` buttons and forms no longer undo a change made in the web panel while `/feeds` was open.
   - Imgur `.gifv` links are posted as they are, not cut to `.gif`.
@@ -203,7 +207,7 @@ for t in tests/test_*.py; do
 done
 ```
 
-`tests/test_panel_feeds.py` tests the web panel's feed forms. It skips in the bot
+`tests/test_panel_feeds.py` tests the web panel's feed forms and its Post latest button. It skips in the bot
 image: it runs in the webapp image against a throwaway PostgreSQL, where it
 creates and drops its own database (the commands are at the top of the file).
 

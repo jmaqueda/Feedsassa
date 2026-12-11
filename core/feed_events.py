@@ -23,22 +23,25 @@ _table_missing = False  # set once bot_events turns out not to exist
 
 
 async def record(db: Any, guild_id: int, level: str, kind: str, message: str,
-                 feed_cfg: Optional[dict] = None, actor: Any = None) -> None:
+                 feed_cfg: Optional[dict] = None, actor: Any = None,
+                 source: Optional[str] = None) -> None:
     """Store one event. Never raises: posting must not depend on the Log.
 
     actor: the Discord user behind an admin change (source "discord"); None
-    for things the bot did on its own (source "bot")."""
+    for things the bot did on its own (source "bot"). `source` overrides
+    that, e.g. "panel" for a panel request the bot carried out (actor: an
+    object with the panel user's id and name)."""
     global _table_missing
     if db is None or _table_missing:
         return
     feed_cfg = feed_cfg or {}
     message = message if len(message) <= _MAX_MESSAGE else message[:_MAX_MESSAGE - 1] + "…"
     feed_id, feed_name = feed_cfg.get("id"), feed_cfg.get("name")
-    who = {"actor_id": None, "actor_name": None, "source": "bot"}
+    who = {"actor_id": None, "actor_name": None, "source": source or "bot"}
     if actor is not None:
         who = {"actor_id": getattr(actor, "id", None),
                "actor_name": getattr(actor, "display_name", None) or getattr(actor, "name", None),
-               "source": "discord"}
+               "source": source or "discord"}
     for attempt in (1, 2):
         try:
             await db.events.add(int(guild_id), level, kind, message,

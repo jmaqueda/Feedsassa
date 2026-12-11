@@ -27,7 +27,8 @@ core/feeds_thumbnails.py   og:image and feed image extraction
 core/feedback_menu.py  feedback menu + FeedCardFeedbackButton (DynamicItem)
 core/feed_events.py    web panel Log recording + change descriptions
 core/api_server.py     internal aiohttp API :8090 for the web panel: a server's
-                       text channels, admin check, feedback reply by DM
+                       text channels, admin check, feedback reply by DM,
+                       post a feed's latest entry
 core/status_reporter.py   data/status.json health snapshot (gateway, counters,
                        recent warnings); nothing reads it, `cat` it to check
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
@@ -86,14 +87,26 @@ project label) and build cache older than a week after each update.
   network error) counts as a failed poll; the reason is in
   `feeds_rss.last_fetch_error`. In-memory failure counts start from
   `feeds.failure_count`. Fetch failures never turn a feed off; 3 consecutive
-  *delivery* failures (channel gone, no Manage Webhooks, nothing posted) set
-  `enabled = false` (`FeedCog._record_delivery_failure`). The bot deletes
-  feeds itself only when it leaves a server (`on_guild_remove`).
+  *delivery* failures (no Manage Webhooks, nothing posted, channel missing
+  during an outage) set `enabled = false` (`FeedCog._record_delivery_failure`).
+  A deleted channel turns its feeds off at once: `on_guild_channel_delete`
+  (reads the database, since the panel may have moved a feed since the last
+  poll), or the first poll with new entries if it happened while the bot was
+  offline (`_channel_deleted`: server loaded and available, channel nowhere).
+  Both go through `_turn_off_feed` (Log `feed_auto_disabled`), then one alert
+  per deleted channel for all its feeds (`_alert_deleted_channel`). The
+  bot deletes feeds itself only when it leaves a server (`on_guild_remove`).
 - **Feed alerts**: `FeedCog._notify_monitor` posts to the server's
   `feed_monitor_channels` row when a feed can't be fetched 3 polls in a row,
-  fails its first delivery, is turned off, or fetches/posts again; same server
+  fails its first delivery, is turned off (its channel deleted, or failed
+  deliveries), or fetches/posts again; same server
   only, no mentions, never raises (any error is a warning). Set in the panel's
-  Server Settings card.
+  Server Settings card. A turned-off feed's alert goes to the server owner by
+  DM when there's no usable alerts channel (`_send_alert(owner_fallback=True)`,
+  `_dm_owner`; only turn-offs, never warnings or recoveries). A deleted alerts
+  channel clears the setting (`_forget_alerts_channel`, Log `settings_updated`
+  from the bot): at once in `on_guild_channel_delete`, else at the next alert
+  (`_channel_gone`, not during an outage).
 - **Webhook URLs never reach the panel** (they hold a token): the dashboard
   query doesn't select them and the forms have no webhook or bot-name field.
   Nothing writes `feeds.webhook_url` (migration 004 emptied it); the bot's own
@@ -117,6 +130,26 @@ project label) and build cache older than a week after each update.
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
   redirects. The panel serves no `/docs`, `/redoc` or `/openapi.json`. Template values never go into inline JavaScript (use `data-`
   attributes).
+- **Post latest** (`FeedCog.post_latest`): posts the feed's newest entry that
+  passes its category filter in its channel now, through `_post_cv2` /
+  `_post_embeds` like the poller (image lookup, colour, Videos setting), so an
+  admin can see a changed feed at once. No max_items or age limit; posted even
+  if it was posted before, and for disabled feeds (they stay disabled). The
+  entry is recorded as posted (content hash) before posting, so the poller
+  doesn't repeat it, and `rss.undo_latest_mark` takes that back if the post
+  fails (forget a new entry, restore an old one's hash and time). An entry the
+  poller recorded less than `rss.BEING_POSTED` (5 min) ago without a message is
+  being posted by it: refused, not posted twice. Posting as the bot because
+  webhooks are denied doesn't end a failed-delivery streak (as in the poll
+  loop). The fetch is unconditional and leaves the poller's cache and health
+  counts alone. One request per feed at a time (`_posting_latest`). Log entry
+  `latest_posted` by the bot, always: `/feeds` button `_PostLatestButton`
+  (fresh copy from the database, the admin as actor); panel route
+  `/guild/{id}/feeds/{fid}/post-latest` sends `{actor_id, actor_name}` to bot
+  API `POST /api/bot/guild/{gid}/feeds/{fid}/post-latest` (404 for another
+  server's feed), which logs it as the panel user with source `panel`, so it's
+  there even when the panel's 90-second wait (`POST_LATEST_TIMEOUT`) runs out;
+  the panel then says the bot may still post it.
 - **Anonymous feedback stays anonymous**, in logs too: no user IDs in the
   feedback menu's or the interaction trace's debug lines.
 
@@ -129,7 +162,7 @@ One table, written by the bot (`core/feed_events.record`) and the panel
 `delivery_failed`, `delivery_recovered`, `feed_auto_disabled`, `post_failed`,
 `read_failed`, `video_failed`, `webhook_created`,
 `feed_added`, `feed_updated`, `feed_enabled`, `feed_disabled`, `feed_deleted`,
-`feedback_updated`, `feedback_replied`, `settings_updated`. Older rows may
+`latest_posted`, `feedback_updated`, `feedback_replied`, `settings_updated`. Older rows may
 have `feed_auto_deleted` (before feeds were turned off instead) or
 `publish_failed` (before crosspost was removed).
 
@@ -139,6 +172,8 @@ have `feed_auto_deleted` (before feeds were turned off instead) or
   changes nothing writes nothing. Entries older than 30 days are pruned weekly.
 - `/feeds` actions pass `actor=interaction.user` to `add_feed` /
   `update_feed` / `remove_feed`.
+- `feed_events.record(..., source=)` overrides the source: Post latest from
+  the panel is recorded by the bot with the panel user and source `panel`.
 
 ## Feed posting
 
@@ -158,6 +193,10 @@ to the bot user if webhooks are denied.
   (dropped on failure).
 - **Placeholder og:images** (<200px, favicon/apple-touch-icon paths) are ignored
   in favour of the feed's own `media:thumbnail` (e.g. Crunchyroll News).
+- **IsThereAnyDeal giveaways**: every giveaway page has the same site-wide
+  og:image, so the image comes from the game's ITAD page that the entry text
+  links (`feeds_thumbnails._LINKED_IMAGE_PAGES`; add other such sites there).
+  The deals feed links the game page itself and needs nothing.
 - **YouTube**: a bare-URL follow-up after the card (new posts only); found via
   the entry, embedded players on the article page, or the Crunchyroll stories
   API. YouTube channel feeds post the player alone. None of this with the
@@ -209,17 +248,18 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 ```
 
 `test_ann.py` (category filter, ANN images, /feeds modals), `test_cr.py`
-(placeholder og:images), `test_video.py` (YouTube/X follow-ups, posting, the
+(placeholder og:images, IsThereAnyDeal giveaway images), `test_video.py` (YouTube/X follow-ups, posting, the
 Videos setting and its /feeds button),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
-auto-disable, feed alerts), `test_preview.py` (/feeds preview webhook),
+auto-disable, deleted channels, feed alerts and owner DMs), `test_preview.py` (/feeds preview webhook), `test_post_latest.py` (Post
+latest: /feeds button, bot API route, what's posted and what's refused),
 `test_security.py` (server boundaries, startup checks), `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered
 for server installs and server channels only, not User Install or DMs).
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
-entries, scalar templates) runs in the webapp image against a Postgres it can
+entries, scalar templates, Post latest) runs in the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
 with Starlette's TestClient, a session cookie signed with
