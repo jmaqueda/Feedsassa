@@ -1,13 +1,17 @@
 # Runs every test in tests/ on each push and pull request, the way README's
 # Tests section runs them by hand: all of them in the bot image, then the panel
-# test in the webapp image against a throwaway PostgreSQL. Every value below is
-# a dummy, so the workflow needs no repository secrets.
+# test in the webapp image against a throwaway PostgreSQL. Then pip-audit checks
+# both images' libraries for known vulnerabilities, also every Monday, so a new
+# advisory shows up without a push. Every value below is a dummy, so the
+# workflow needs no repository secrets.
 name: Tests
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
 
 permissions:
   contents: read
@@ -97,3 +101,21 @@ jobs:
             echo "::error file=tests/test_panel_feeds.py::the panel test didn't run"
             exit 1
           fi
+
+      # The libraries actually installed in both images (the panel's aren't
+      # pinned, so this is what the last build got), against PyPI's
+      # vulnerability data. Runs even if a test failed: it's its own signal.
+      # One image at a time: pip-audit refuses a package listed twice with
+      # different versions, and the images can differ (idna, say).
+      - name: Known vulnerabilities (pip-audit)
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for image in bot webapp; do
+            echo "::group::tausendsassa-$image"
+            docker run --rm "tausendsassa-$image" pip freeze > "$RUNNER_TEMP/$image-libs.txt"
+            pipx run pip-audit==2.10.1 --progress-spinner off --disable-pip --no-deps \
+              -r "$RUNNER_TEMP/$image-libs.txt" || status=1
+            echo "::endgroup::"
+          done
+          exit $status

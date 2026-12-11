@@ -1,21 +1,24 @@
-aiohappyeyeballs==2.6.1
-aiohttp==3.12.14
+# Exact versions, dependencies included. To update: install the new top-level
+# versions in python:3.11-slim, copy `pip freeze`, run the tests; the GitHub
+# workflow's pip-audit check reports known vulnerabilities in these.
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
 aiosignal==1.4.0
-attrs==25.3.0
-certifi==2025.7.14
-charset-normalizer==3.4.2
+attrs==26.1.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
 discord.py==2.7.1  # 2.6+ needed for Components V2 (CV2 feed cards)
-feedparser==6.0.11
-frozenlist==1.7.0
-idna==3.10
-multidict==6.6.3
-propcache==0.3.2
-python-dotenv
-PyYAML==6.0.2
-requests==2.32.4
-sgmllib3k==1.0.0
-typing_extensions==4.14.1
-tzdata==2025.2  # zoneinfo fallback; the slim base image may lack /usr/share/zoneinfo
-urllib3==2.5.0
-yarl==1.20.1
-asyncpg==0.31.0
+feedparser==6.0.14
+feedparser-sgmllib==2.1.0
+frozenlist==1.8.0
+idna==3.22
+multidict==7.2.1
+propcache==0.5.4
+python-dotenv==1.2.4
+PyYAML==6.0.4
+requests==2.34.2
+typing_extensions==4.16.0
+tzdata==2026.6  # zoneinfo fallback; the slim base image may lack /usr/share/zoneinfo
+urllib3==2.8.0  # also used directly: core/net_guard.get_page
+yarl==1.25.1
+asyncpg==0.32.0
