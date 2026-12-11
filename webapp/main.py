@@ -127,6 +127,49 @@ app.add_middleware(
     https_only=WEBAPP_BASE_URL.startswith("https"),
 )
 
+# Every response: no framing by other sites, scripts only from /static (no
+# inline JavaScript: dashboard.js), no MIME sniffing, no full URLs (server and
+# feed IDs) sent to other sites. Behind https, browsers are told to use https
+# only (HSTS) and a visitor who came over plain http (Cloudflare's tunnel says
+# so) is sent to WEBAPP_BASE_URL's https address.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' https: data:; connect-src 'self'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+HSTS = "max-age=31536000"
+HTTPS_ONLY = WEBAPP_BASE_URL.startswith("https://")
+_BASE_ORIGIN = "{0.scheme}://{0.netloc}".format(urlsplit(WEBAPP_BASE_URL))
+
+
+def _visitor_used_http(request: Request) -> bool:
+    """The visitor reached Cloudflare over plain http (X-Forwarded-Proto, or
+    Cloudflare's CF-Visitor). A request without either (the panel's own
+    health check, 127.0.0.1) isn't redirected."""
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if proto:
+        return proto == "http"
+    return '"scheme":"http"' in request.headers.get("cf-visitor", "").replace(" ", "")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    if HTTPS_ONLY and _visitor_used_http(request):
+        query = f"?{request.url.query}" if request.url.query else ""
+        response = RedirectResponse(f"{_BASE_ORIGIN}{request.url.path}{query}", status_code=308)
+    else:
+        response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)  # the DM image route sets a stricter CSP
+    if HTTPS_ONLY:
+        response.headers.setdefault("Strict-Transport-Security", HSTS)
+    return response
+
+
 try:
     app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 except RuntimeError:
@@ -269,6 +312,7 @@ def _static_version(name: str) -> str:
 
 
 templates.env.globals["tailwind_version"] = _static_version("tailwind.css")
+templates.env.globals["dashboard_js_version"] = _static_version("dashboard.js")
 
 BOT_API_BASE = os.getenv("BOT_API_BASE", "http://tausendsassa-bot:8090")
 # Sent with every bot API request; the bot refuses requests without it (and
@@ -601,7 +645,8 @@ async def _still_admin(guild_id: int, user: dict) -> bool:
     """Whether the session user may manage this server right now.
 
     The server list in the session comes from login and lasts 7 days, so for
-    everyone but the bot owner the bot is asked whether the user still has
+    everyone but the bot owner (marked so at login and still BOT_OWNER_ID:
+    _is_bot_owner) the bot is asked whether the user still has
     administrator permission there (it caches answers for a minute). If the
     bot can't answer (restarting, unreachable, Discord lookup failed), the
     login-time list decides, so a bot restart doesn't lock admins out. "Not in
@@ -609,7 +654,7 @@ async def _still_admin(guild_id: int, user: dict) -> bool:
     BOT_API_SECRET (401): a wrong setting lasts until it's fixed, so it must
     not turn the re-check off.
     """
-    if user.get("is_owner"):
+    if _is_bot_owner(user):  # still BOT_OWNER_ID, not just marked so at login
         return True
     if guild_id not in {int(g["id"]) for g in user.get("guilds", [])}:
         return False
@@ -696,6 +741,16 @@ def _checked_channel(channel_id: str, channels: Optional[list]) -> tuple[Optiona
     return cid, None
 
 
+def _feed_url_problem(feed_url: str) -> Optional[str]:
+    """Why a feed URL can't be saved, or None. Only http(s) URLs with a host;
+    the bot itself refuses addresses that aren't public (core.net_guard)."""
+    parts = urlsplit(feed_url.strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        log.info("Feed URL refused: %r isn't an http(s) URL", feed_url[:80])
+        return "The feed URL must start with http:// or https://. Nothing was saved."
+    return None
+
+
 def _new_feed_template(name: str, feed_url: str, color: int) -> dict:
     """The template /feeds gives a new feed, as a CV2 card whose title comes from
     the entry: a copy of core.feeds_config.new_feed_template, which the webapp
@@ -756,6 +811,9 @@ async def feed_create(
     categories: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
+    feed_url = feed_url.strip()
+    if problem := _feed_url_problem(feed_url):
+        return _back_with_notice(request, guild_id, problem)
     # Videos: on unless the form says otherwise (a form without it gets the default).
     videos = _checkbox(await request.form(), "video_followups") is not False
     color_value = _parse_color(color) if (color or "").strip() else DEFAULT_FEED_COLOR
@@ -806,6 +864,9 @@ async def feed_update(
     color: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
+    feed_url = feed_url.strip()
+    if problem := _feed_url_problem(feed_url):
+        return _back_with_notice(request, guild_id, problem)
     # In embed_template only the "categories" key changes here ("color" and
     # "video_followups" below), so the rest of the template (cv2 flag, legacy
     # embed fields) stays as the bot left it. Read from the raw form: FastAPI turns a blank
@@ -1084,13 +1145,29 @@ async def validate_feed_url(request: Request):
 
 import re as _re
 
+def _joined_lines(text: str) -> list[str]:
+    """Lines with wrapped ones joined: a line that continues a list item or a
+    paragraph (no heading, list marker or blank line before it) is added to
+    the line before, as Markdown does."""
+    lines: list[str] = []
+    for line in text.split("\n"):
+        starts_block = (not line.strip() or line.startswith("#") or line.startswith("- ")
+                        or _re.match(r"^\d+\. ", line))
+        if not starts_block and lines and lines[-1].strip() and not lines[-1].startswith("#"):
+            lines[-1] += " " + line.strip()
+        else:
+            lines.append(line)
+    return lines
+
+
 def _simple_md_to_html(text: str) -> str:
-    """Minimal markdown → HTML: headers, bold, links, lists, paragraphs."""
+    """Minimal markdown → HTML: headers, bold, code, links, lists, paragraphs."""
     out = []
     in_list = None  # None, "ul", or "ol"
-    for line in text.split("\n"):
-        # Bold
+    for line in _joined_lines(text):
+        # Bold, inline code
         line = _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", line)
+        line = _re.sub(r"`([^`]+)`", r"<code>\1</code>", line)
         # Inline links [text](url)
         line = _re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2" class="text-discord hover:underline">\1</a>', line)
         # H3
@@ -1203,6 +1280,11 @@ async def monitor_channel_update(
 
 # ── Feedback management ─────────────────────────────────────────────────────
 
+# The status menu's values (dashboard.html; db/schema.sql's feedback.status).
+FEEDBACK_STATUSES = ("new", "important", "in_progress", "archived")
+templates.env.globals["feedback_statuses"] = FEEDBACK_STATUSES
+
+
 @app.post("/guild/{guild_id}/feedback/{feedback_id}/status")
 async def feedback_status_update(
     request: Request,
@@ -1212,6 +1294,10 @@ async def feedback_status_update(
     admin_note: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
+    if status not in FEEDBACK_STATUSES:
+        log.info("Feedback #%s of guild %s: status %r refused", feedback_id, guild_id, status[:40])
+        return _back_with_notice(request, guild_id, "Unknown feedback status. Nothing was saved.",
+                                 anchor="#feedback")
     async with pool.acquire() as conn:
         old = await conn.fetchrow(
             "SELECT status, admin_note FROM feedback WHERE id=$1 AND guild_id=$2",

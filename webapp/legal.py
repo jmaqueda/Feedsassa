@@ -54,7 +54,10 @@ operator named in Section 10, not by the authors of that software.
   does not store them in its database.
 
 ### Technical Data
-- **Log Files**: Error and operational logs of the Bot and Web Panel.
+- **Log Files**: Error and operational logs of the Bot and Web Panel. They
+  can include Discord user and server IDs (for example of admins who log in
+  to the Web Panel or change a setting), never the ID of an anonymous
+  feedback sender.
 - **Cache Data**: HTTP caching for feed requests (ETag, Last-Modified) and
   cached webhook details, managed automatically.
 
@@ -89,7 +92,10 @@ as each feature requires (Section 4).
   or until admins or the operator delete them.
 - **Activity Log**: Entries are deleted after 30 days.
 - **Posted-Entry Records** (to avoid posting duplicates): Pruned automatically.
-- **Log Files and Cache**: Rotated or cleaned up automatically.
+- **Log Files**: Kept for at most 30 days, then deleted.
+- **Cache**: Cleaned up automatically.
+- **Backups**: Deleted data can stay in backups until those expire (see
+  "Backups" above).
 
 ## 4. Third-Party Services
 

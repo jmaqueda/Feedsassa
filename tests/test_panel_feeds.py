@@ -239,8 +239,80 @@ try:
               "no Webhook URL or Bot username fields")
         names_attr = re.search(r'id="color-names" hidden data-names="([^"]*)"', page)
         names = json.loads(htmllib.unescape(names_attr.group(1))) if names_attr else {}
-        check(names.get("red", "").startswith("#") and "COLOR_NAMES = JSON.parse(" in page,
-              "colour names reach the script as a data- attribute, not inline JavaScript")
+        check(names.get("red", "").startswith("#") and "COLOR_NAMES = JSON.parse(" in c.get("/static/dashboard.js").text,
+              "colour names reach dashboard.js as a data- attribute, not inline JavaScript")
+
+        print("security headers and https")
+        r = c.get(f"/guild/{GID}")
+        csp = r.headers.get("content-security-policy", "")
+        script_src = csp.split("script-src", 1)[1].split(";", 1)[0] if "script-src" in csp else ""
+        check(script_src.strip() == "'self'" and "frame-ancestors 'none'" in csp and "form-action 'self'" in csp,
+              "CSP: scripts from the panel only, forms post to it only, no framing: %s" % csp)
+        check(r.headers.get("x-frame-options") == "DENY" and r.headers.get("x-content-type-options") == "nosniff"
+              and r.headers.get("referrer-policy") == "same-origin", "X-Frame-Options, nosniff, Referrer-Policy")
+        check("<script>" not in r.text and "onsubmit=" not in r.text and "onclick=" not in r.text,
+              "no inline JavaScript on the server page (the CSP would block it)")
+        check('src="/static/dashboard.js?v=%s"' % m._static_version("dashboard.js") in r.text,
+              "its script is /static/dashboard.js, versioned")
+        js = c.get("/static/dashboard.js")
+        check(js.status_code == 200 and "form[data-confirm]" in js.text and "[data-tab]" in js.text,
+              "dashboard.js asks before Delete / Post latest and switches tabs")
+        check('data-confirm="Delete feed WithCats?"' in r.text and 'data-tab="overview"' in r.text,
+              "the forms and the tab carry data- attributes for it")
+        img = c.get(f"/guild/{GID}/feedback/messages/0/image")
+        check(img.status_code == 404 and img.headers.get("x-frame-options") == "DENY", "error pages get them too")
+        check("strict-transport-security" not in r.headers, "an http WEBAPP_BASE_URL: no HSTS")
+        check(c.get("/privacy", headers={"X-Forwarded-Proto": "http"}, follow_redirects=False).status_code == 200,
+              "an http WEBAPP_BASE_URL: no redirect")
+        saved = m.HTTPS_ONLY, m._BASE_ORIGIN
+        m.HTTPS_ONLY, m._BASE_ORIGIN = True, "https://panel.example"
+        try:
+            r = c.get("/privacy?x=1", headers={"X-Forwarded-Proto": "http", "Host": "evil.example"},
+                      follow_redirects=False)
+            check(r.status_code == 308 and r.headers["location"] == "https://panel.example/privacy?x=1",
+                  "a visitor over plain http goes to the https base URL (never the Host header's)")
+            r = c.get("/privacy", headers={"CF-Visitor": '{"scheme":"http"}'}, follow_redirects=False)
+            check(r.status_code == 308, "Cloudflare's CF-Visitor header too")
+            r = c.get("/privacy", headers={"X-Forwarded-Proto": "https"}, follow_redirects=False)
+            check(r.status_code == 200 and r.headers.get("strict-transport-security") == m.HSTS,
+                  "over https: served, with HSTS")
+            check(c.get("/privacy", follow_redirects=False).status_code == 200,
+                  "no proxy header (the health check): served")
+        finally:
+            m.HTTPS_ONLY, m._BASE_ORIGIN = saved
+
+        print("input checks")
+        before = run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0]
+        for bad in ("file:///etc/passwd", "ftp://example.com/feed", "javascript:alert(1)", "example.com/feed"):
+            r = c.post(f"/guild/{GID}/feeds", data=form("Bad", feed_url=bad), follow_redirects=True)
+            check("must start with http:// or https://" in r.text, "create refuses %s" % bad)
+        r = c.post(f"/guild/{GID}/feeds/{ids['WithCats']}/update", data=form("WithCats", feed_url="file:///x"),
+                   follow_redirects=True)
+        check("must start with http:// or https://" in r.text, "an edit refuses it too")
+        check(run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0] == before
+              and run("SELECT feed_url FROM feeds WHERE id=$1", ids["WithCats"], fetch=True)[0][0] != "file:///x",
+              "nothing was saved")
+        fb = run("INSERT INTO feedback (guild_id, user_id, is_anonymous, subject, message) "
+                 "VALUES ($1, 5, false, 'other', 'hi') RETURNING id", GID, fetch=True)[0][0]
+        r = c.post(f"/guild/{GID}/feedback/{fb}/status", data={"status": "x" * 40, "admin_note": "n"},
+                   follow_redirects=True)
+        check(r.status_code == 200 and "Unknown feedback status" in r.text, "an unknown feedback status is refused")
+        check(run("SELECT status, admin_note FROM feedback WHERE id=$1", fb, fetch=True)[0][:] == ("new", None),
+              "and nothing was saved")
+        c.post(f"/guild/{GID}/feedback/{fb}/status", data={"status": "in_progress"}, follow_redirects=False)
+        check(run("SELECT status FROM feedback WHERE id=$1", fb, fetch=True)[0][0] == "in_progress",
+              "a real status is saved")
+        real_owner = m.BOT_OWNER_ID
+        try:
+            m.BOT_OWNER_ID = 42
+            former = {"id": "43", "username": "f", "is_owner": True, "guilds": []}
+            check(asyncio.run(m._still_admin(GID, former)) is False,
+                  "a former bot owner's session (BOT_OWNER_ID changed) gets no server it isn't an admin of")
+            check(asyncio.run(m._still_admin(GID, dict(former, id="42"))) is True,
+                  "the current bot owner does")
+        finally:
+            m.BOT_OWNER_ID = real_owner
+
 
         print("save: category filter")
         check(save("WithCats", categories="") == 303, "save -> 303")
@@ -488,9 +560,11 @@ try:
                     posted = asyncio.run(m._post_bot_api(f"/api/bot/guild/{GID}/feeds/{wid}/post-latest",
                                                          {"actor_id": "1", "actor_name": "c"}))
                     # The access check alone: another TestClient can't share this one's database pool.
+                    real_owner, m.BOT_OWNER_ID = m.BOT_OWNER_ID, 42  # owner_user is BOT_OWNER_ID
                     owner_ok = asyncio.run(m._still_admin(GID, owner_user))
                 finally:
                     m.BOT_API_SECRET = real_secret
+                    m.BOT_OWNER_ID = real_owner
                 check(page.status_code == 403 and r.status_code == 403
                       and f"GET /api/bot/guild/{GID}/admin/1" in AUTH["refused"],
                       "%s: the bot refuses the admin check (401), so the server's pages are refused (403), "

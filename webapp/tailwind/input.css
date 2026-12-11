@@ -1,4 +1,6 @@
 @import "tailwindcss" source("../templates");
+/* Classes the dashboard script adds and removes. */
+@source "../static/dashboard.js";
 
 @theme {
   /* ── Dashboard-inspired dark palette ─────────────────────────────── */
