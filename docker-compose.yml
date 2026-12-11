@@ -47,6 +47,8 @@ services:
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
       - OWNER_GUILD_ID=${OWNER_GUILD_ID:-}
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID}
+      # The internal API (8090) answers only requests carrying this secret
+      - BOT_API_SECRET=${BOT_API_SECRET:?Bot API secret required (see .env.example)}
       # Database Configuration
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -93,6 +95,8 @@ services:
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:?Discord client ID required}
       - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET:?Discord client secret required}
       - WEBAPP_SECRET_KEY=${WEBAPP_SECRET_KEY:?Secret key required}
+      # Sent to the bot API with every request
+      - BOT_API_SECRET=${BOT_API_SECRET:?Bot API secret required (see .env.example)}
       - WEBAPP_BASE_URL=${WEBAPP_BASE_URL:-http://localhost:8081}
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}

@@ -7,7 +7,8 @@
 #
 # It works on the clone it lives in. Run it again at any time to update: it
 # pulls the latest code, backs up the database, rebuilds, restarts and removes
-# the old images. Your .env (secrets) is created once and never overwritten.
+# the old images. Your .env (secrets) is created once and never overwritten;
+# an update only adds a generated BOT_API_SECRET to an .env that lacks one.
 #
 # Options (environment variables):
 #   BRANCH=main          branch to deploy
@@ -255,11 +256,23 @@ check_legal_backups() {  # warn when the privacy policy's backup sentence no lon
     fi
 }
 
+add_bot_api_secret() {  # an .env from before BOT_API_SECRET existed gets a generated one
+    local env_file="$INSTALL_DIR/.env"
+    grep -q "^BOT_API_SECRET=" "$env_file" && return 0
+    {
+        [[ -z "$(tail -c1 "$env_file")" ]] || printf '\n'  # the last line may lack its newline
+        printf '\n# Shared secret the web panel sends to the bot API (generated)\n'
+        printf 'BOT_API_SECRET=%s\n' "$(random_hex 32)"
+    } >> "$env_file" || die "Couldn't add BOT_API_SECRET to $env_file. Add a line BOT_API_SECRET=<64 random hex characters> yourself, then run this again."
+    info "Added a generated BOT_API_SECRET to .env (the web panel's key to the bot API)."
+}
+
 check_existing_env() {
     info "Keeping the existing .env."
+    add_bot_api_secret
     local missing=() key
     for key in DISCORD_TOKEN DB_PASSWORD BOT_OWNER_ID DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET \
-               WEBAPP_SECRET_KEY WEBAPP_BASE_URL; do
+               WEBAPP_SECRET_KEY WEBAPP_BASE_URL BOT_API_SECRET; do
         [[ -n "$(env_value "$key")" ]] || missing+=("$key")
     done
     if tunnel_enabled && [[ -z "$(env_value CLOUDFLARE_TUNNEL_TOKEN)" ]]; then
@@ -329,6 +342,8 @@ DB_PASSWORD=$(random_hex 24)
 DISCORD_CLIENT_ID=${client_id}
 DISCORD_CLIENT_SECRET=${client_secret}
 WEBAPP_SECRET_KEY=$(random_hex 32)
+# Shared secret the web panel sends to the bot API (generated)
+BOT_API_SECRET=$(random_hex 32)
 WEBAPP_BASE_URL=https://${hostname}
 WEBAPP_URL=https://${hostname}
 WEBAPP_PORT=${port}
@@ -349,7 +364,7 @@ BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS}
 EOF
     )
     NEW_ENV=1
-    info "Wrote .env (database password and session key generated)."
+    info "Wrote .env (database password, session key and bot API secret generated)."
     if [[ "$port" != 8081 ]]; then
         info "Port 8081 is taken on this server; the panel listens on 127.0.0.1:${port} instead."
     fi

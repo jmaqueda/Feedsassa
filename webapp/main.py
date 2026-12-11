@@ -60,7 +60,26 @@ log.setLevel(_log_level if isinstance(_log_level, int) else logging.INFO)
 # ── Config ───────────────────────────────────────────────────────────────────
 DISCORD_CLIENT_ID     = os.getenv("DISCORD_CLIENT_ID", "")
 DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
-WEBAPP_SECRET_KEY     = os.getenv("WEBAPP_SECRET_KEY", secrets.token_hex(32))
+# .env.example's old placeholder session key: it's public, so anyone could
+# sign a session cookie with it (even a bot owner's).
+PLACEHOLDER_SESSION_KEYS = {"your_random_secret_key_here"}
+
+
+def _session_key(value: Optional[str]) -> str:
+    """WEBAPP_SECRET_KEY, or a random key (sessions then end when the panel
+    restarts) if it's unset, blank or the public placeholder."""
+    value = (value or "").strip()
+    if not value or value in PLACEHOLDER_SESSION_KEYS:
+        log.error("WEBAPP_SECRET_KEY is %s: using a random key, so logins end at every restart. "
+                  "Set it to a random value (python -c \"import secrets; print(secrets.token_hex(32))\")",
+                  "the public placeholder from .env.example" if value else "unset")
+        return secrets.token_hex(32)
+    if len(value) < 32:
+        log.warning("WEBAPP_SECRET_KEY is short (under 32 characters): a long random value is safer")
+    return value
+
+
+WEBAPP_SECRET_KEY     = _session_key(os.getenv("WEBAPP_SECRET_KEY"))
 WEBAPP_BASE_URL       = os.getenv("WEBAPP_BASE_URL", "http://localhost:8081").rstrip("/")
 BOT_OWNER_ID          = int(os.getenv("BOT_OWNER_ID") or 0)  # 0 = nobody has owner access
 
@@ -246,13 +265,30 @@ def _static_version(name: str) -> str:
 templates.env.globals["tailwind_version"] = _static_version("tailwind.css")
 
 BOT_API_BASE = os.getenv("BOT_API_BASE", "http://tausendsassa-bot:8090")
+# Sent with every bot API request; the bot refuses requests without it (and
+# every request when it's unset), so the panel then works as if the bot
+# couldn't be reached.
+BOT_API_SECRET = os.getenv("BOT_API_SECRET", "").strip()
+BOT_API_SECRET_HEADER = "X-Bot-Api-Secret"  # core.api_server.SECRET_HEADER
+if not BOT_API_SECRET:
+    log.warning("BOT_API_SECRET isn't set: the bot refuses the panel's requests (channel lists, "
+                "admin checks, Post latest, feedback replies, the bot owner's server list)")
+
+
+def _bot_api_headers() -> dict[str, str]:
+    return {BOT_API_SECRET_HEADER: BOT_API_SECRET} if BOT_API_SECRET else {}
+
+
+def _bot_api_refused(method: str, path: str) -> None:
+    log.warning("The bot API refused the panel (%s %s -> 401): BOT_API_SECRET must be set, "
+                "to the same value, for the bot and the webapp", method, path)
 
 
 async def _bot_api_get(path: str) -> tuple[Optional[int], Any]:
     """(HTTP status, parsed JSON or None) from the bot's internal API, or
     (None, None) if the bot can't be reached."""
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, headers=_bot_api_headers()) as client:
             resp = await client.get(f"{BOT_API_BASE}{path}")
     except Exception as exc:  # noqa: BLE001
         log.warning("Bot API unreachable (GET %s): %r", path, exc)
@@ -261,7 +297,9 @@ async def _bot_api_get(path: str) -> tuple[Optional[int], Any]:
         body = resp.json()
     except ValueError:
         body = None
-    if resp.status_code != 200:
+    if resp.status_code == 401:
+        _bot_api_refused("GET", path)
+    elif resp.status_code != 200:
         log.debug("Bot API GET %s -> %d %r", path, resp.status_code, body)
     return resp.status_code, body
 
@@ -274,11 +312,15 @@ async def _fetch_bot_api(path: str) -> list[dict] | dict | None:
 
 async def _post_bot_api(path: str, json: dict, timeout: float = 15.0) -> dict | None:
     """POST JSON to the bot's internal API. Returns parsed JSON, None if the bot
-    can't be reached, or {"timeout": True, ...} if it took the request but
-    didn't answer in time (it may still carry it out)."""
+    can't be reached or refused the panel's secret, or {"timeout": True, ...}
+    if it took the request but didn't answer in time (it may still carry it
+    out)."""
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, headers=_bot_api_headers()) as client:
             resp = await client.post(f"{BOT_API_BASE}{path}", json=json)
+            if resp.status_code == 401:
+                _bot_api_refused("POST", path)
+                return None
             return {"status": resp.status_code, **resp.json()}
     except httpx.ReadTimeout:
         log.warning("Bot API POST %s: no answer within %g seconds", path, timeout)
@@ -557,7 +599,9 @@ async def _still_admin(guild_id: int, user: dict) -> bool:
     administrator permission there (it caches answers for a minute). If the
     bot can't answer (restarting, unreachable, Discord lookup failed), the
     login-time list decides, so a bot restart doesn't lock admins out. "Not in
-    that server" (the bot left it) is an answer: no access.
+    that server" (the bot left it) is an answer: no access. So is a refused
+    BOT_API_SECRET (401): a wrong setting lasts until it's fixed, so it must
+    not turn the re-check off.
     """
     if user.get("is_owner"):
         return True
@@ -572,6 +616,10 @@ async def _still_admin(guild_id: int, user: dict) -> bool:
     # The bot's own 404 (JSON), not a route an older bot doesn't have yet.
     if status == 404 and isinstance(answer, dict) and answer.get("error") == "guild not found":
         log.info("The bot isn't in guild %s: access refused for user %s", guild_id, user.get("id"))
+        return False
+    if status == 401:
+        log.warning("Access refused for user %s in guild %s: the bot rejected the panel's "
+                    "BOT_API_SECRET, so their admin rights can't be checked", user.get("id"), guild_id)
         return False
     log.warning("Couldn't confirm user %s is still an admin of guild %s; using the login-time list",
                 user.get("id"), guild_id)

@@ -47,6 +47,13 @@ class BotConfig:
             return None
         return int(value)
 
+    @property
+    def bot_api_secret(self) -> str:
+        """Shared secret the web panel sends to the internal API
+        (core/api_server.py). Empty when unset: the API then refuses every
+        request."""
+        return os.getenv("BOT_API_SECRET", "").strip()
+
     # Logging Configuration
     @property
     def log_level(self) -> str:
@@ -125,6 +132,7 @@ class BotConfig:
         log.info("Bot Configuration:")
         log.info(f"  Owner ID: {self.owner_id}")
         log.info(f"  Owner server (/servers): {self.owner_guild_id or 'not set'}")
+        log.info(f"  Bot API secret: {'set' if self.bot_api_secret else 'NOT SET (the web panel is refused)'}")
         log.info(f"  Log Level: {self.log_level}")
         log.info(f"  RSS Poll Interval: {self.poll_interval_minutes} minutes")
         log.info(f"  RSS Max Post Age: {self.max_post_age_seconds} seconds")

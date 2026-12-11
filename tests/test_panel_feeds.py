@@ -21,6 +21,7 @@ import asyncio
 import base64
 import html as htmllib
 import json
+import logging
 import os
 import re
 import secrets
@@ -80,19 +81,35 @@ SERVERS = [
 ]
 SERVER_CALLS = []
 
+# Like the bot, the fake answers only requests carrying BOT_API_SECRET; the
+# others get 401 and are listed in AUTH["refused"].
+BOT_SECRET = "panel-test-bot-api-secret"
+os.environ["BOT_API_SECRET"] = BOT_SECRET
+AUTH = {"ok": 0, "refused": []}
+
 
 class FakeBotApi(BaseHTTPRequestHandler):
-    def _send(self, body):
+    def _send(self, body, status=200):
         data = json.dumps(body).encode()
         try:
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(data)
         except OSError:  # the panel stopped waiting (timeout test)
             pass
 
+    def _authorized(self):
+        if self.headers.get("X-Bot-Api-Secret") == BOT_SECRET:
+            AUTH["ok"] += 1
+            return True
+        AUTH["refused"].append(f"{self.command} {self.path}")
+        self._send({"ok": False, "error": "unauthorized"}, status=401)
+        return False
+
     def do_GET(self):
+        if not self._authorized():
+            return
         admin = re.search(r"/admin/(\d+)$", self.path)
         if admin:
             self._send({"admin": admin.group(1) == "1"})
@@ -106,6 +123,8 @@ class FakeBotApi(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if not self._authorized():
+            return
         if self.path.endswith("/post-latest"):
             POST_LATEST["calls"].append(self.path)
             POST_LATEST["bodies"].append(json.loads(raw or b"null"))
@@ -449,6 +468,45 @@ try:
         check("the bot can&#39;t be reached, so nothing was posted" in r.text and len(events()) == n,
               "bot unreachable: says so, no Log entry")
 
+        print("bot API secret: the panel sends BOT_API_SECRET")
+        check(m.BOT_API_SECRET == BOT_SECRET and AUTH["ok"] > 0 and AUTH["refused"] == [],
+              "read from BOT_API_SECRET, and sent with every request so far (%d)" % AUTH["ok"])
+        panel_log = []
+        catcher = logging.Handler(logging.WARNING)
+        catcher.emit = lambda record: panel_log.append(record.getMessage())
+        m.log.addHandler(catcher)
+        calls = len(POST_LATEST["calls"])
+        owner_user = dict(session["user"], id="42", username="o", is_owner=True)
+        try:
+            for what, value in (("a wrong secret", "not-the-bot-api-secret"), ("no secret", "")):
+                real_secret, m.BOT_API_SECRET = m.BOT_API_SECRET, value
+                panel_log.clear()
+                try:
+                    page = c.get(f"/guild/{GID}")
+                    r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=False)
+                    posted = asyncio.run(m._post_bot_api(f"/api/bot/guild/{GID}/feeds/{wid}/post-latest",
+                                                         {"actor_id": "1", "actor_name": "c"}))
+                    # The access check alone: another TestClient can't share this one's database pool.
+                    owner_ok = asyncio.run(m._still_admin(GID, owner_user))
+                finally:
+                    m.BOT_API_SECRET = real_secret
+                check(page.status_code == 403 and r.status_code == 403
+                      and f"GET /api/bot/guild/{GID}/admin/1" in AUTH["refused"],
+                      "%s: the bot refuses the admin check (401), so the server's pages are refused (403), "
+                      "never opened from the login-time list" % what)
+                check(owner_ok is True, "%s: the bot owner still gets in (not re-checked)" % what)
+                check(posted is None and len(POST_LATEST["calls"]) == calls and len(events()) == n
+                      and f"POST /api/bot/guild/{GID}/feeds/{wid}/post-latest" in AUTH["refused"],
+                      "%s: a refused POST counts as 'the bot can't be reached': nothing posted, no Log entry"
+                      % what)
+                check(any("BOT_API_SECRET must be set" in t for t in panel_log)
+                      and any("rejected the panel's BOT_API_SECRET" in t for t in panel_log)
+                      and not (value and any(value in t for t in panel_log)),
+                      "%s: the panel warns about BOT_API_SECRET, never with its value: %s" % (what, panel_log[-1:]))
+                AUTH["refused"].clear()
+        finally:
+            m.log.removeHandler(catcher)
+
         real_timeout, m.POST_LATEST_TIMEOUT = m.POST_LATEST_TIMEOUT, 0.5
         POST_LATEST["delay"], POST_LATEST["reply"] = 2, {"ok": True, "title": "Late", "message": "Posted “Late”."}
         try:
@@ -528,6 +586,15 @@ try:
               "?v= is the file's hash, so browsers fetch the new one after an update")
         check(c.get(f"/static/tailwind.css?v={expected}").status_code == 200, "the URL serves the file")
 
+        print("session key: never the public placeholder")
+        for what, value in (("the .env.example placeholder", "your_random_secret_key_here"),
+                            ("unset", None), ("blank", "   ")):
+            key = m._session_key(value)
+            check(len(key) == 64 and key != (value or "").strip() and key != m._session_key(value),
+                  "%s: a new random key each time, never the given value" % what)
+        check(m._session_key("  " + "k" * 40 + " ") == "k" * 40, "a real key is used as it is (trimmed)")
+        check(m.WEBAPP_SECRET_KEY == "panel-test-secret", "this test's own key was kept")
+
         print("helpers")
         check(m.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False
               and m.feed_videos_on({"embed_template": None}) is True
@@ -541,4 +608,5 @@ finally:
     api.shutdown()
     asyncio.run(admin_sql(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)'))
 
+check(AUTH["refused"] == [], "every other bot API request carried BOT_API_SECRET (%d in all)" % AUTH["ok"])
 print(f"\nALL PASSED ({ok_count} checks)")

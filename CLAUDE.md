@@ -29,7 +29,8 @@ core/feedback_menu.py  feedback menu + FeedCardFeedbackButton (DynamicItem)
 core/feed_events.py    web panel Log recording + change descriptions
 core/api_server.py     internal aiohttp API :8090 for the web panel: a server's
                        text channels, admin check, feedback reply by DM,
-                       post a feed's latest entry, the servers the bot is in
+                       post a feed's latest entry, the servers the bot is in;
+                       every request needs BOT_API_SECRET (see Key invariants)
 core/bot_servers.py    the servers the bot is in, for /servers and the panel
 core/status_reporter.py   data/status.json health snapshot (gateway, counters,
                        recent warnings); nothing reads it, `cat` it to check
@@ -45,7 +46,8 @@ webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
                        Log card, legal pages (webapp/legal.py)
 tests/                 standalone scripts: python tests/test_x.py <repo>
 deploy/setup-ubuntu.sh install/update on Ubuntu with a Cloudflare Tunnel
-                       (DEPLOY.md); safe to re-run, never overwrites .env;
+                       (DEPLOY.md); safe to re-run, never overwrites .env
+                       (only adds a generated BOT_API_SECRET if it's missing);
                        backs up before updating, re-runs itself when the
                        pull changed it; tests source it (main is guarded)
 deploy/backup.sh       pg_dump to /var/backups/feedsassa; cron runs a root-owned
@@ -145,7 +147,32 @@ out of the built image (`docker create`, then `docker cp`).
   (7-day cookie); every server page and change asks the bot
   (`/api/bot/guild/{id}/admin/{user}`) whether the user is still an admin,
   falling back to the session list only if the bot can't answer (unreachable,
-  or Discord's member lookup failed). The bot's "guild not found" refuses.
+  or Discord's member lookup failed). The bot's "guild not found" refuses, and
+  so does its 401 (BOT_API_SECRET refused): a wrong secret lasts, so it never
+  turns the re-check off (the bot owner isn't re-checked). The session key is
+  never public: `webapp.main._session_key` replaces an unset, blank or
+  `.env.example` placeholder WEBAPP_SECRET_KEY with a random one (error in
+  the log), and `.env.example` leaves both secrets empty, so Compose's `:?`
+  stops a copied file from starting.
+- **The bot API needs a shared secret**: port 8090 isn't published, but every
+  container on the Compose network reaches it (cloudflared too), and it can
+  DM any user and post in any feed's channel. `core.api_server.require_secret`
+  (aiohttp middleware) answers 401 `{"ok": false, "error": "unauthorized"}`
+  before any handler (or 404) runs unless the `X-Bot-Api-Secret` header
+  equals `BOT_API_SECRET` (`hmac.compare_digest` on bytes). Unset, every
+  request is refused and the bot logs an error at startup. A refusal is a
+  warning with method, path (`raw_path`, still percent-encoded, so it can't
+  forge log lines), address and why (no header, wrong, unset), never the
+  header's value. The panel sends it from `_bot_api_get` /
+  `_post_bot_api` (`_bot_api_headers`); on a 401 it warns, refuses server
+  pages to everyone but the bot owner (`_still_admin`), and otherwise works
+  as if the bot were unreachable (no channel list, "can't be reached" for
+  Post latest and replies). Change the secret with `docker compose up -d`
+  (both services), never one service alone. Compose
+  requires it for both services (`:?`); the setup script generates it in a
+  new `.env` and appends one to an existing `.env` that lacks it
+  (`add_bot_api_secret`). Tests call handlers directly or use
+  `create_app(bot, secret=...)`.
 - **Bot owner only** (BOT_OWNER_ID): the servers the bot is in, with
   members, feeds and join date (`core/bot_servers.server_list`, feed counts
   from the feed cache). Discord can't hide a command from everyone but one
@@ -262,7 +289,10 @@ feedback from any server.
 See `.env.example`. Required: `DISCORD_TOKEN`, `DB_PASSWORD`, `BOT_OWNER_ID`;
 optional `OWNER_GUILD_ID` (the owner's server, where `/servers` is registered);
 for the panel `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `WEBAPP_SECRET_KEY`,
-`WEBAPP_BASE_URL` (OAuth redirect `<WEBAPP_BASE_URL>/auth/callback`). Compose
+`WEBAPP_BASE_URL` (OAuth redirect `<WEBAPP_BASE_URL>/auth/callback`);
+`BOT_API_SECRET` for both (random, e.g. `secrets.token_hex(32)`, not the
+session key): Compose refuses to start without it, and a bot without it
+refuses every API request (see Key invariants). Compose
 interpolates every service, so panel variables need placeholders even when only
 the bot runs. `LOG_LEVEL=DEBUG` turns on debug logs for the bot's own loggers
 (`tausendsassa.*`, `core.*`) and the panel's `webapp` logger; discord.py,
@@ -298,7 +328,14 @@ latest: /feeds button, bot API route, what's posted and what's refused),
 `test_retry.py` (the real poll loop retries a new entry whose post failed, up
 to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
 `test_deleted_channel_ui.py` (/feeds won't enable a feed whose channel is gone),
-`test_security.py` (server boundaries, startup checks), `test_legal.py`
+`test_security.py` (server boundaries, startup checks),
+`test_api_secret.py` (every bot API route over HTTP: no, wrong or unset
+BOT_API_SECRET is 401 and does nothing, the refusal is logged without the
+value; the right one works; `test_panel_feeds.py`'s fake bot API refuses
+requests without it, so it checks the panel sends it), `test_setup_env.py`
+(the setup script's existing-.env step adds a generated BOT_API_SECRET and
+changes nothing else; sources the script with a stand-in `sudo`),
+`test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered

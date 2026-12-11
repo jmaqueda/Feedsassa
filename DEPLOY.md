@@ -73,8 +73,8 @@ script works on the clone it lives in, so keep that folder. It:
    the panel hostname and the tunnel token (secrets are typed hidden), then,
    optionally, a contact and the server's country for the privacy policy and
    terms. It writes them to `~/feedsassa/.env` (mode 600), generating the
-   database password and session key and describing the backups below in the
-   privacy policy;
+   database password, the session key and the bot API secret, and describing
+   the backups below in the privacy policy;
 4. installs a nightly database backup: a root-owned copy of `deploy/backup.sh`
    at `/usr/local/sbin/feedsassa-backup`, run from `/etc/cron.d/feedsassa-backup`;
 5. builds and starts the containers;
@@ -108,7 +108,10 @@ Then:
 | Stop / start | `sudo docker compose stop` / `sudo docker compose up -d` (in `~/feedsassa`) |
 | More detailed logs | set `LOG_LEVEL=DEBUG` in `.env`, then `sudo docker compose up -d` |
 
-The script never overwrites `.env`. To change a setting, edit `.env` and run
+The script never overwrites `.env`. The one thing an update adds is a
+generated `BOT_API_SECRET` (the key the panel needs for the bot's internal
+API), to an `.env` written before that setting existed; Compose won't start
+without it. To change a setting, edit `.env` and run
 `sudo docker compose up -d` in `~/feedsassa`. If you delete `.env` and run the
 script again, it asks the questions again and keeps your existing database,
 updating its password to the newly generated one.
@@ -165,6 +168,9 @@ Older versions also kept a `data/cache` folder, which can be deleted.
 - No inbound ports: the bot connects out to Discord, the tunnel out to
   Cloudflare. Docker's published ports bypass UFW, which is why the panel is
   bound to `127.0.0.1` only; keep it that way.
+- The bot's internal API (port 8090) isn't published, and it answers only
+  requests carrying `BOT_API_SECRET`, so other containers on the Docker
+  network (such as the tunnel) can't use it.
 - The panel already requires Discord login and only shows servers you
   administer. For extra protection, Cloudflare Access can put a login in front
   of it (note that other servers' admins would then need access too).

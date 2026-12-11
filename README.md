@@ -79,7 +79,7 @@ and the bot's messages still use the original name.
   - The panel's feed URL checker always says why a check failed (it could show an empty error).
   - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
   - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS`, `AUTHORIZED_USERS`, `TEST_GUILD_ID`, `RSS_MAX_RETRIES`, `RSS_BASE_RETRY_DELAY`, `MAX_CACHE_SIZE_MB`, `MAX_MEMORY_CACHE_ITEMS`, `MAX_HTTP_CONNECTIONS` and `MAX_HTTP_CONNECTIONS_PER_HOST` (you can delete them from `.env`). `RSS_MAX_POST_AGE_SECONDS` now works.
-  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs.
+  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs; the bot's internal API answers only the panel (`BOT_API_SECRET`), not other containers; the panel never signs logins with `.env.example`'s public placeholder key.
 
 ## Architecture
 
@@ -96,7 +96,7 @@ core/
   feeds_dashboard.py, feeds_add.py   /feeds dashboard and add flow
   feeds_video.py, feeds_thumbnails.py   YouTube/X follow-ups, images
   feed_events.py    Web panel Log entries
-  api_server.py     Internal API for the web panel (port 8090, not published)
+  api_server.py     Internal API for the web panel (8090, not published, BOT_API_SECRET)
   bot_servers.py    The servers the bot is in, for /servers and the panel
 db/
   schema.sql        Fresh-install schema
@@ -143,6 +143,7 @@ Set the variables below; everything else in `.env.example` can stay as it is.
 | `OWNER_GUILD_ID` | Optional | Your own server's ID: the only server where `/servers` is registered (changed or cleared: removed from the old server at the next start) |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Panel | Developer Portal → OAuth2 |
 | `WEBAPP_SECRET_KEY` | Panel | `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `BOT_API_SECRET` | Bot, panel | Another value made the same way. The panel sends it to the bot's internal API, which refuses every request without it (and all of them while it's unset) |
 | `WEBAPP_BASE_URL` | Panel | Public URL of the panel, default `http://localhost:8081` |
 | `WEBAPP_URL` | Optional | Shows a "Webapp" button in `/help` |
 | `WEBAPP_PORT` | Optional | Panel port on `127.0.0.1`, default 8081 (change `WEBAPP_BASE_URL` to match locally) |

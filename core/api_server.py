@@ -5,19 +5,28 @@ the panel can't serve from the database alone: a server's text channels,
 whether a user is still an admin there, sending a feedback reply by DM,
 posting a feed's latest entry now, and the servers the bot is in (for the
 bot owner).
+
+Only the Compose network reaches it, but other containers share that network
+(the Cloudflare tunnel), so every request must carry BOT_API_SECRET in the
+X-Bot-Api-Secret header; anything else gets 401 before a handler runs. With
+the secret unset every request is refused.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 import time
 import types
-from typing import Any
+from typing import Any, Optional
 
 import discord
 from aiohttp import web
 
 log = logging.getLogger("tausendsassa.api")
+
+# The panel sends BOT_API_SECRET in this header (webapp.main._bot_api_headers).
+SECRET_HEADER = "X-Bot-Api-Secret"
 
 # ── Simple in-memory cache ───────────────────────────────────────────────
 
@@ -235,11 +244,49 @@ async def handle_servers(request: web.Request) -> web.Response:
     return web.json_response({"servers": server_list(request.app["bot"])})
 
 
+# ── Shared secret ────────────────────────────────────────────────────────
+
+def secret_matches(given: Optional[str], secret: str) -> bool:
+    """Whether the header's value is the configured secret. An unset secret
+    matches nothing (not even an empty header). Constant-time comparison."""
+    if not secret or not given:
+        return False
+    # aiohttp decodes header bytes with surrogateescape; encode them back the
+    # same way, so odd bytes compare as unequal instead of raising.
+    return hmac.compare_digest(given.encode("utf-8", "surrogateescape"),
+                               secret.encode("utf-8", "surrogateescape"))
+
+
+@web.middleware
+async def require_secret(request: web.Request, handler):
+    """Refuse a request without the right secret with 401, before routing's
+    handler (or its 404) runs. The log line says why, never the header's
+    value, and shows the path as sent (percent-encoded), so an encoded
+    newline can't add a fake line to the log."""
+    secret = request.app["api_secret"]
+    given = request.headers.get(SECRET_HEADER)
+    if secret_matches(given, secret):
+        return await handler(request)
+    if not secret:
+        why = "BOT_API_SECRET isn't set"
+    elif given is None:
+        why = f"no {SECRET_HEADER} header"
+    else:
+        why = f"wrong {SECRET_HEADER}"
+    log.warning("Bot API: refused %s %s from %s: %s", request.method, request.raw_path, request.remote, why)
+    return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+
+
 # ── App factory ──────────────────────────────────────────────────────────
 
-def create_app(bot: Any) -> web.Application:
-    app = web.Application()
+def create_app(bot: Any, secret: Optional[str] = None) -> web.Application:
+    """The API app. `secret` defaults to BOT_API_SECRET (core.config)."""
+    if secret is None:
+        from core.config import config
+        secret = config.bot_api_secret
+    app = web.Application(middlewares=[require_secret])
     app["bot"] = bot
+    app["api_secret"] = secret
 
     app.router.add_post("/api/bot/dm", handle_dm)
     app.router.add_get("/api/bot/servers", handle_servers)
@@ -253,6 +300,10 @@ def create_app(bot: Any) -> web.Application:
 async def start_api_server(bot: Any, port: int = 8090) -> web.AppRunner:
     """Start the API server on the bot's event loop. Returns the runner for cleanup."""
     app = create_app(bot)
+    if not app["api_secret"]:
+        log.error("BOT_API_SECRET isn't set: the API refuses every request, so the web panel can't "
+                  "list channels, check admins, post a feed's latest entry, reply to feedback or show "
+                  "the bot's servers. Set the same value for the bot and the webapp in .env.")
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
