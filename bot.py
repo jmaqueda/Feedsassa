@@ -86,7 +86,7 @@ for _name in ("tausendsassa", "core"):
 # delivered without the Message Content intent.
 intents = discord.Intents.default()
 
-COGS = ["cogs.feeds", "cogs.help", "cogs.feedback"]
+COGS = ["cogs.feeds", "cogs.help", "cogs.feedback", "cogs.owner"]
 
 # ─── Enhanced Bot-Klasse ────────────────────────────────────────────────────
 class Tausendsassa(commands.Bot):
@@ -207,6 +207,13 @@ class Tausendsassa(commands.Bot):
                 "⚠️ Global sync blocked by Activity Entry Point command (code 50240). "
                 "Global commands remain as they were."
             )
+
+        # The owner command /servers lives only in the owner's own server
+        # (cogs/owner.py): synced there, not with the global commands, and
+        # removed from a server it was in before.
+        if "cogs.owner" in self.extensions:
+            from cogs.owner import sync_owner_command
+            await sync_owner_command(self)
 
     async def _db_reconnect_loop(self):
         """Retry the database connection with backoff until it succeeds, then

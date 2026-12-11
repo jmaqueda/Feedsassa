@@ -45,6 +45,7 @@ services:
       # Discord Configuration
       - DISCORD_TOKEN=${DISCORD_TOKEN:?Discord token required}
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
+      - OWNER_GUILD_ID=${OWNER_GUILD_ID:-}
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID}
       # Database Configuration
       - DB_HOST=postgres

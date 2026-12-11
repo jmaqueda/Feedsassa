@@ -233,6 +233,18 @@ templates.env.globals["guild_icon_url"] = guild_icon_url
 templates.env.globals["user_avatar_url"] = user_avatar_url
 templates.env.globals["now"] = __import__("datetime").datetime.utcnow
 
+
+def _static_version(name: str) -> str:
+    """A short hash of a static file, added to its URL (?v=) so browsers fetch
+    it again after an update instead of using an old cached copy."""
+    try:
+        return __import__("hashlib").sha1((BASE / "static" / name).read_bytes()).hexdigest()[:10]
+    except OSError:
+        return "0"
+
+
+templates.env.globals["tailwind_version"] = _static_version("tailwind.css")
+
 BOT_API_BASE = os.getenv("BOT_API_BASE", "http://tausendsassa-bot:8090")
 
 
@@ -410,10 +422,31 @@ async def guild_select(request: Request):
     user = request.session.get("user")
     if not user:
         return RedirectResponse("/login")
+    owner = _is_bot_owner(user)
+    bot_servers = None
+    if owner:
+        status, answer = await _bot_api_get("/api/bot/servers")
+        if status == 200 and isinstance(answer, dict) and isinstance(answer.get("servers"), list):
+            bot_servers = answer["servers"]
     return templates.TemplateResponse(request, "guild_select.html", {
         "user": user,
         "guilds": user["guilds"],
+        "show_bot_servers": owner,
+        "bot_servers": bot_servers,
+        "bot_totals": bot_server_totals(bot_servers) if bot_servers is not None else None,
     })
+
+
+def _is_bot_owner(user: dict) -> bool:
+    """The session user is the bot owner: marked so at login and still
+    BOT_OWNER_ID now (a 7-day session outlives a changed setting)."""
+    return bool(user.get("is_owner")) and BOT_OWNER_ID != 0 and str(user.get("id")) == str(BOT_OWNER_ID)
+
+
+def bot_server_totals(servers: list[dict]) -> dict:
+    return {"members": sum(s.get("members") or 0 for s in servers),
+            "feeds": sum(s.get("feeds") or 0 for s in servers),
+            "feeds_on": sum(s.get("feeds_on") or 0 for s in servers)}
 
 
 @app.get("/guild/{guild_id}", response_class=HTMLResponse)

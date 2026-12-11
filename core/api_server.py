@@ -2,8 +2,9 @@
 
 Shares the bot's asyncio event loop. Exposes the Discord-dependent endpoints
 the panel can't serve from the database alone: a server's text channels,
-whether a user is still an admin there, sending a feedback reply by DM, and
-posting a feed's latest entry now.
+whether a user is still an admin there, sending a feedback reply by DM,
+posting a feed's latest entry now, and the servers the bot is in (for the
+bot owner).
 """
 
 from __future__ import annotations
@@ -227,6 +228,13 @@ async def handle_post_latest(request: web.Request) -> web.Response:
     return web.json_response(result)
 
 
+async def handle_servers(request: web.Request) -> web.Response:
+    """Every server the bot is in, for the panel's owner-only section (the
+    panel asks only when the bot owner is logged in)."""
+    from core.bot_servers import server_list
+    return web.json_response({"servers": server_list(request.app["bot"])})
+
+
 # ── App factory ──────────────────────────────────────────────────────────
 
 def create_app(bot: Any) -> web.Application:
@@ -234,6 +242,7 @@ def create_app(bot: Any) -> web.Application:
     app["bot"] = bot
 
     app.router.add_post("/api/bot/dm", handle_dm)
+    app.router.add_get("/api/bot/servers", handle_servers)
     app.router.add_get("/api/bot/guild/{guild_id}/channels", handle_guild_channels)
     app.router.add_get("/api/bot/guild/{guild_id}/admin/{user_id}", handle_guild_admin)
     app.router.add_post("/api/bot/guild/{guild_id}/feeds/{feed_id}/post-latest", handle_post_latest)

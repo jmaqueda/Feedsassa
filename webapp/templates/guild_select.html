@@ -12,6 +12,65 @@
   <span class="text-xs px-2.5 py-1 rounded-full bg-discord/15 text-discord border border-discord/30">{{ guilds|length }} servers</span>
 </div>
 
+{# Bot owner only (BOT_OWNER_ID): every server the bot is in, from the bot.
+   Nobody else gets this section, and the bot isn't asked for anyone else. #}
+{% if show_bot_servers %}
+<section id="bot-servers" class="card p-5 mb-8">
+  <div class="flex items-center justify-between gap-4 mb-3">
+    <div>
+      <h2 class="text-base font-semibold text-white">🌐 Servers the bot is in</h2>
+      <p class="text-xs text-muted mt-0.5">Only you see this, as the bot's owner.</p>
+    </div>
+    {% if bot_servers is not none %}
+    <span class="text-xs px-2.5 py-1 rounded-full bg-discord/15 text-discord border border-discord/30">{{ bot_servers|length }} {{ "server" if bot_servers|length == 1 else "servers" }}</span>
+    {% endif %}
+  </div>
+  {% if bot_servers is none %}
+  <p class="text-sm text-muted">The bot isn't answering right now, so the list can't be shown. Reload in a minute.</p>
+  {% else %}
+  <p class="text-sm text-text-2 mb-3">
+    {{ "{:,}".format(bot_totals.members) }} members in all ·
+    {{ bot_totals.feeds }} {{ "feed" if bot_totals.feeds == 1 else "feeds" }}{% if bot_totals.feeds and bot_totals.feeds_on != bot_totals.feeds %} ({{ bot_totals.feeds_on }} on){% endif %}
+  </p>
+  {% if bot_servers %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-left text-xs text-muted border-b border-border">
+          <th class="py-1.5 pr-3 font-medium">Server</th>
+          <th class="py-1.5 pr-3 font-medium text-right">Members</th>
+          <th class="py-1.5 pr-3 font-medium text-right">Feeds</th>
+          <th class="py-1.5 font-medium">Added</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in bot_servers %}
+        <tr class="border-b border-border/50 last:border-0">
+          {% if s.unavailable or not s.name %}
+          <td class="py-1.5 pr-3 text-muted italic" colspan="4">A server Discord can't reach right now (ID {{ s.id }})</td>
+          {% else %}
+          <td class="py-1.5 pr-3">
+            <div class="flex items-center gap-2 min-w-0">
+              {% if s.icon %}
+              <img src="{{ guild_icon_url(s.id, s.icon) }}" class="w-5 h-5 rounded-md flex-shrink-0" alt="" />
+              {% endif %}
+              <span class="text-white truncate">{{ s.name }}</span>
+            </div>
+          </td>
+          <td class="py-1.5 pr-3 text-right text-text-2">{{ "{:,}".format(s.members or 0) }}</td>
+          <td class="py-1.5 pr-3 text-right text-text-2">{{ s.feeds }}{% if s.feeds and s.feeds_on != s.feeds %} <span class="text-muted">({{ s.feeds_on }} on)</span>{% endif %}</td>
+          <td class="py-1.5 text-muted">{{ (s.joined_at or "")[:10] }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
 {% if guilds %}
 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
   {% for guild in guilds %}

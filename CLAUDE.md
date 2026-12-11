@@ -17,6 +17,7 @@ cogs/feeds.py          FeedCog: poll loop, posting (CV2 + legacy embeds), health
                        webhooks, feed CRUD used by /feeds, Log events
 cogs/feedback.py       /feedback, FeedCardFeedbackButton registration, DM listener
 cogs/help.py           /help (body from resources/commands.md)
+cogs/owner.py          /servers, the bot owner's command, in OWNER_GUILD_ID only
 core/feeds_rss.py      fetch (conditional GET), parse, per-guild posting decision,
                        category filter, templates
 core/feeds_cv2.py      CV2 LayoutView card builder, gallery/image helpers
@@ -28,7 +29,8 @@ core/feedback_menu.py  feedback menu + FeedCardFeedbackButton (DynamicItem)
 core/feed_events.py    web panel Log recording + change descriptions
 core/api_server.py     internal aiohttp API :8090 for the web panel: a server's
                        text channels, admin check, feedback reply by DM,
-                       post a feed's latest entry
+                       post a feed's latest entry, the servers the bot is in
+core/bot_servers.py    the servers the bot is in, for /servers and the panel
 core/status_reporter.py   data/status.json health snapshot (gateway, counters,
                        recent warnings); nothing reads it, `cat` it to check
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
@@ -139,10 +141,29 @@ project label) and build cache older than a week after each update.
   (`/api/bot/guild/{id}/admin/{user}`) whether the user is still an admin,
   falling back to the session list only if the bot can't answer (unreachable,
   or Discord's member lookup failed). The bot's "guild not found" refuses.
+- **Bot owner only** (BOT_OWNER_ID): the servers the bot is in, with
+  members, feeds and join date (`core/bot_servers.server_list`, feed counts
+  from the feed cache). Discord can't hide a command from everyone but one
+  user, so `/servers` (`cogs/owner.py`) is a server command added only for
+  `OWNER_GUILD_ID`, never global, with `default_member_permissions` 0
+  (Administrator only; the owner can restrict it further under Server
+  Settings → Integrations); it answers only `BOT_OWNER_ID`
+  (`cogs.owner.is_bot_owner`, not discord.py's `is_owner`, which falls back
+  to the Developer Portal owner or team), ephemeral. `setup_hook` calls
+  `cogs.owner.sync_owner_command` after the global sync: it syncs that
+  server and removes `/servers` from servers it was registered in before
+  (`data/owner_guild.json`), so a changed or cleared OWNER_GUILD_ID doesn't
+  leave it behind (a failed removal is retried at the next start). The
+  panel's server list page has the same list in a section shown only when
+  the session is the owner's and its id is still `BOT_OWNER_ID`
+  (`webapp.main._is_bot_owner`); the panel asks the bot API
+  (`GET /api/bot/servers`) only then.
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
-  redirects. The panel serves no `/docs`, `/redoc` or `/openapi.json`. Template values never go into inline JavaScript (use `data-`
+  redirects. The panel serves no `/docs`, `/redoc` or `/openapi.json`.
+  Its stylesheet URL carries a hash of the file (`?v=`, `_static_version`),
+  so browsers fetch the new one after an update. Template values never go into inline JavaScript (use `data-`
   attributes).
 - **Post latest** (`FeedCog.post_latest`): posts the feed's newest entry that
   passes its category filter in its channel now, through `_post_cv2` /
@@ -234,6 +255,7 @@ feedback from any server.
 ## Configuration
 
 See `.env.example`. Required: `DISCORD_TOKEN`, `DB_PASSWORD`, `BOT_OWNER_ID`;
+optional `OWNER_GUILD_ID` (the owner's server, where `/servers` is registered);
 for the panel `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `WEBAPP_SECRET_KEY`,
 `WEBAPP_BASE_URL` (OAuth redirect `<WEBAPP_BASE_URL>/auth/callback`). Compose
 interpolates every service, so panel variables need placeholders even when only
@@ -249,7 +271,8 @@ on the panel's /privacy and /terms (`webapp/legal.py`); unset, they show.
 `RSS_MAX_POST_AGE_SECONDS` (default 86400, at least 60) skips new entries older
 than that. `HTTP_TIMEOUT` (seconds) limits each feed request, except URLs
 containing bluesky, bbc or postillon, which get 90
-(`config.feed_specific_timeouts`). Slash commands sync globally at startup.
+(`config.feed_specific_timeouts`). Slash commands sync globally at startup;
+`/servers` syncs to `OWNER_GUILD_ID` only (see Key invariants).
 The `{published_custom}` template value is in Europe/Berlin time.
 
 `.env` is git-ignored and must never be committed.
@@ -274,9 +297,11 @@ to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template matches `feeds_config.new_feed_template`; reads
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered
-for server installs and server channels only, not User Install or DMs).
+for server installs and server channels only, not User Install or DMs),
+`test_owner.py` (/servers only in OWNER_GUILD_ID and only for BOT_OWNER_ID,
+removed from a previous owner server; the bot API's server list).
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
-entries, scalar templates, Post latest) runs in the webapp image against a Postgres it can
+entries, scalar templates, Post latest, the owner's server list) runs in the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
 with Starlette's TestClient, a session cookie signed with

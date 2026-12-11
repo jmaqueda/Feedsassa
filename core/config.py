@@ -33,7 +33,20 @@ class BotConfig:
         application's owner (Developer Portal) as the bot owner."""
         value = os.getenv("BOT_OWNER_ID", "").strip()
         return int(value) if value else None
-    
+
+    @property
+    def owner_guild_id(self) -> Optional[int]:
+        """The bot owner's own server, the only one where the owner command
+        /servers is registered (cogs/owner.py). Unset or not a number -> None,
+        and /servers isn't registered anywhere."""
+        value = os.getenv("OWNER_GUILD_ID", "").strip()
+        if not value:
+            return None
+        if not value.isdigit():
+            log.warning("OWNER_GUILD_ID isn't a server ID (digits only): /servers isn't registered")
+            return None
+        return int(value)
+
     # Logging Configuration
     @property
     def log_level(self) -> str:
@@ -111,6 +124,7 @@ class BotConfig:
         """Log current configuration (excluding sensitive data)"""
         log.info("Bot Configuration:")
         log.info(f"  Owner ID: {self.owner_id}")
+        log.info(f"  Owner server (/servers): {self.owner_guild_id or 'not set'}")
         log.info(f"  Log Level: {self.log_level}")
         log.info(f"  RSS Poll Interval: {self.poll_interval_minutes} minutes")
         log.info(f"  RSS Max Post Age: {self.max_post_age_seconds} seconds")

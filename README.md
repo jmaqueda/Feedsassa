@@ -54,12 +54,13 @@ and the bot's messages still use the original name.
 | `/feeds` | Admins | One dashboard for all feeds: add, edit, categories, videos, channel, enable/disable, post latest, remove |
 | `/feedback` | Everyone | Send feedback to the server admins and the bot owner |
 | `/help` | Everyone | Command list, with links to the source and the web panel |
+| `/servers` | Bot owner | How many servers the bot is in, with each one's members and feeds. Only in your own server (`OWNER_GUILD_ID`), hidden there from members without Administrator, and it answers only `BOT_OWNER_ID`. To hide it from other admins too, allow only yourself in Server Settings → Integrations → the bot → `/servers`. The web panel shows you the same list on its server page. |
 
 ## Changes from Tausendsassa
 
 - **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called. Crosspost (publishing a feed's posts in an announcement channel) is gone too: no feed used it, it stopped working after every bot restart, and it needed the Manage Messages permission.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
-- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, and debug logging (`LOG_LEVEL=DEBUG`).
+- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, the bot owner's list of the servers the bot is in (`/servers` and the panel), and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
   - Feed card Feedback buttons work after a restart.
   - Feeds that fail with HTTP errors count as failing.
@@ -88,6 +89,7 @@ cogs/
   feeds.py          Feed polling and posting, health, Log events
   feedback.py       /feedback, feed card Feedback button, DM listener
   help.py           /help
+  owner.py          /servers, for the bot owner only
 core/
   feeds_rss.py      Fetching, parsing, posting decisions, category filter
   feeds_cv2.py      Components V2 card builder
@@ -95,6 +97,7 @@ core/
   feeds_video.py, feeds_thumbnails.py   YouTube/X follow-ups, images
   feed_events.py    Web panel Log entries
   api_server.py     Internal API for the web panel (port 8090, not published)
+  bot_servers.py    The servers the bot is in, for /servers and the panel
 db/
   schema.sql        Fresh-install schema
   migrations/       Upgrades for databases created from the upstream schema
@@ -137,6 +140,7 @@ Set the variables below; everything else in `.env.example` can stay as it is.
 | `DISCORD_TOKEN` | Bot | Bot token (Developer Portal → Bot) |
 | `DB_PASSWORD` | Bot, panel, database | Any strong password |
 | `BOT_OWNER_ID` | Bot, panel | Your Discord user ID |
+| `OWNER_GUILD_ID` | Optional | Your own server's ID: the only server where `/servers` is registered (changed or cleared: removed from the old server at the next start) |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Panel | Developer Portal → OAuth2 |
 | `WEBAPP_SECRET_KEY` | Panel | `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `WEBAPP_BASE_URL` | Panel | Public URL of the panel, default `http://localhost:8081` |
@@ -207,7 +211,7 @@ for t in tests/test_*.py; do
 done
 ```
 
-`tests/test_panel_feeds.py` tests the web panel's feed forms and its Post latest button. It skips in the bot
+`tests/test_panel_feeds.py` tests the web panel's feed forms, its Post latest button and the owner's server list. It skips in the bot
 image: it runs in the webapp image against a throwaway PostgreSQL, where it
 creates and drops its own database (the commands are at the top of the file).
 

@@ -1,7 +1,7 @@
 """The web panel's feed routes against a real Postgres: the dashboard, saving
 and creating feeds (category filter, colour, Videos checkbox), the Log entries
-they write, and fields that can't be set from the panel (crosspost, webhook
-URL, bot name).
+they write, fields that can't be set from the panel (crosspost, webhook URL,
+bot name), and the bot owner's list of the servers the bot is in.
 
 It needs the webapp image (FastAPI) and a Postgres server it may create a
 database on. It creates its own throwaway database, loads db/schema.sql into
@@ -68,6 +68,18 @@ CHANNELS = [{"id": "5", "name": "anime-news", "category": "Feeds", "position": 0
 # and JSON bodies it was called with.
 POST_LATEST = {"reply": {}, "calls": [], "bodies": [], "delay": 0}
 
+# The servers the bot is in (for the bot owner's section), and each time the
+# panel asked for them.
+SERVERS = [
+    {"id": "900", "name": "Alpha & Co", "icon": None, "members": 1200,
+     "joined_at": "2026-01-02T03:04:05+00:00", "unavailable": False, "feeds": 3, "feeds_on": 2},
+    {"id": "901", "name": "<b>Beta</b>", "icon": "abc", "members": 1050, "joined_at": None,
+     "unavailable": False, "feeds": 0, "feeds_on": 0},
+    {"id": "902", "name": None, "icon": None, "members": None, "joined_at": None,
+     "unavailable": True, "feeds": 0, "feeds_on": 0},
+]
+SERVER_CALLS = []
+
 
 class FakeBotApi(BaseHTTPRequestHandler):
     def _send(self, body):
@@ -86,6 +98,9 @@ class FakeBotApi(BaseHTTPRequestHandler):
             self._send({"admin": admin.group(1) == "1"})
         elif self.path.endswith("/channels"):
             self._send(CHANNELS)
+        elif self.path == "/api/bot/servers":
+            SERVER_CALLS.append(self.path)
+            self._send({"servers": SERVERS})
         else:
             self._send({})
 
@@ -459,6 +474,59 @@ try:
             r = c2.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=False)
         check(r.status_code == 403 and len(POST_LATEST["calls"]) == calls,
               "someone who's no longer an admin: 403, the bot isn't asked")
+
+        print("bot owner: the servers the bot is in")
+
+        def guilds_page(user):
+            with TestClient(m.app) as c3:
+                c3.cookies.set("session", TimestampSigner(os.environ["WEBAPP_SECRET_KEY"]).sign(
+                    base64.b64encode(json.dumps({"user": user}).encode())).decode())
+                return c3.get("/guilds")
+
+        asked = len(SERVER_CALLS)
+        r = c.get("/guilds")
+        check(r.status_code == 200 and 'id="bot-servers"' not in r.text and len(SERVER_CALLS) == asked,
+              "an admin who isn't the bot owner: no section, and the bot isn't asked")
+        real_owner, m.BOT_OWNER_ID = m.BOT_OWNER_ID, 42
+        try:
+            owner = dict(session["user"], id="42", username="o", is_owner=True)
+            r = guilds_page(owner)
+            check('id="bot-servers"' in r.text and len(SERVER_CALLS) == asked + 1,
+                  "the bot owner (BOT_OWNER_ID) gets the section, from the bot")
+            sec = r.text[r.text.index('id="bot-servers"'):]
+            sec = sec[:sec.index("</section>")]
+            check("3 servers" in sec and "2,250 members in all" in sec and "3 feeds (2 on)" in sec,
+                  "the count and totals")
+            check("Alpha &amp; Co" in sec and "1,200" in sec and "2026-01-02" in sec and "(2 on)" in sec,
+                  "a server's name, members, feeds and the day the bot joined")
+            check("&lt;b&gt;Beta&lt;/b&gt;" in sec and "<b>Beta" not in sec, "server names are escaped")
+            check("reach right now (ID 902)" in sec, "a server Discord can't reach is listed by ID")
+            check(sec.index("Alpha") < sec.index("Beta"), "in the bot's order (biggest first)")
+            asked = len(SERVER_CALLS)
+            for who, user in (("marked owner at login, but BOT_OWNER_ID is someone else now", dict(owner, id="43")),
+                              ("BOT_OWNER_ID's id without the owner mark", dict(owner, is_owner=False))):
+                r = guilds_page(user)
+                check('id="bot-servers"' not in r.text and len(SERVER_CALLS) == asked, who + ": hidden, bot not asked")
+            m.BOT_OWNER_ID = 0
+            r = guilds_page(dict(owner, id="0"))
+            check('id="bot-servers"' not in r.text, "BOT_OWNER_ID unset: nobody gets it")
+            m.BOT_OWNER_ID = 42
+            real_base, m.BOT_API_BASE = m.BOT_API_BASE, "http://127.0.0.1:9"
+            try:
+                r = guilds_page(owner)
+            finally:
+                m.BOT_API_BASE = real_base
+            check('id="bot-servers"' in r.text and "The bot isn't answering right now" in r.text,
+                  "bot unreachable: the owner is told, the page still loads")
+        finally:
+            m.BOT_OWNER_ID = real_owner
+
+        print("stylesheet: its URL changes when the file does")
+        css = (REPO / "webapp" / "static" / "tailwind.css").read_bytes()
+        expected = __import__("hashlib").sha1(css).hexdigest()[:10]
+        check(f'href="/static/tailwind.css?v={expected}"' in c.get("/guilds").text,
+              "?v= is the file's hash, so browsers fetch the new one after an update")
+        check(c.get(f"/static/tailwind.css?v={expected}").status_code == 200, "the URL serves the file")
 
         print("helpers")
         check(m.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False
