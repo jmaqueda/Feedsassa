@@ -23,6 +23,9 @@ and drops the map, calendar and moderation features. The web panel shows the
 name Feedsassa and credits Tausendsassa at the bottom; the code, the containers
 and the bot's messages still use the original name.
 
+**Support:** questions, problems or ideas? Join the
+[Feedsassa support server](https://discord.gg/NasqnCdsPX) on Discord.
+
 ## Features
 
 | | |
