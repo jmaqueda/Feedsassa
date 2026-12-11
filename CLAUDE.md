@@ -40,6 +40,8 @@ core/colors.py         colour parser (names / "R, G, B" / hex); also copied
                        into the webapp image
 core/support_link.py   SUPPORT_SERVER_URL check (Discord invites only); also
                        copied into the webapp image
+core/net_guard.py      guarded downloads: public internet addresses only (every
+                       redirect checked), size limits (see Key invariants)
 db/schema.sql          fresh-install schema (9 tables)
 db/migrations/         001 drop removed-feature tables (optional), 002 bot_events,
                        003 UNIQUE (guild_id, guid) on posted_entries,
@@ -47,7 +49,8 @@ db/migrations/         001 drop removed-feature tables (optional), 002 bot_event
                        005 drop guild_timezones and entry_hashes (optional)
 db/repositories/       per-table query classes (feeds, feedback, events, ...)
 webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
-                       Log card, legal pages (webapp/legal.py)
+                       Log card, legal pages (webapp/legal.py), security headers
+webapp/static/dashboard.js   the server page's script (no inline JavaScript)
 tests/                 standalone scripts: python tests/test_x.py <repo>
 deploy/setup-ubuntu.sh install/update on Ubuntu with a Cloudflare Tunnel
                        (DEPLOY.md); safe to re-run, never overwrites .env
@@ -208,13 +211,50 @@ out of the built image (`docker create`, then `docker cp`).
   `on_ready` checks the setting once per start (info or warning). A server
   Discord can't reach (outage) is `guild_unavailable`, not a leave; servers
   joined or left while the bot was offline aren't reported.
+- **The bot only downloads from the public internet** (`core/net_guard.py`):
+  feed URLs (any server admin can add the bot and set one), entry links and
+  image URLs (a feed's author picks them) never reach the database, the panel,
+  the bot API or the host's home network. `FeedCog._get_session` and the
+  `/feeds` preview use `net_guard.public_session()` (aiohttp: a resolver that
+  keeps public addresses only, plus trace hooks that check the URL when a
+  request starts and each redirect's target before it's followed, since
+  aiohttp doesn't resolve IP literals and runs the start hook once per
+  request); the article-page og:image lookup (`feeds_thumbnails._get_page`,
+  blocking, in a thread) uses `net_guard.get_page()` (urllib3, connects to the
+  address it checked, TLS still verified against the name, up to 5 redirects,
+  each checked). Sizes: feeds at most `FEED_MAX_BYTES` (10 MB, refused past
+  it, after decompression), article pages read up to `PAGE_MAX_BYTES` (2 MB),
+  image attachments `MAX_ATTACH_IMAGE_BYTES`. A refusal reads the same whether
+  anything listens at that address or not (`net_guard.refusal`, in the Log,
+  Post latest and /feeds), so it can't map a network. Tests that serve feeds
+  from 127.0.0.1 count that address as public (`test_preview.py`,
+  `test_net_guard.py`'s `allow_loopback`); tests passing their own plain
+  aiohttp session aren't affected. Fixed hosts (Reddit's and Bluesky's APIs)
+  use plain sessions.
+- **Feed posts never ping**: every feed post, edit, video follow-up and
+  /feeds preview passes `AllowedMentions.none()` (`cogs.feeds.NO_MENTIONS`):
+  entry text can say @everyone and webhooks may always mention everyone, and
+  webhooks made from the cache don't use the bot's own default (also none,
+  `bot.py`). Card titles lose `[`, `]`, `<`, `>` (`feeds_cv2._strip_emoji`),
+  so a title can't hide another link.
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
-  redirects. The panel serves no `/docs`, `/redoc` or `/openapi.json`.
-  Its stylesheet URL carries a hash of the file (`?v=`, `_static_version`),
-  so browsers fetch the new one after an update. Template values never go into inline JavaScript (use `data-`
-  attributes).
+  redirects. The create and edit routes accept only http(s) feed URLs
+  (`_feed_url_problem`; the bot checks addresses itself), and feedback status
+  only `FEEDBACK_STATUSES`. The panel serves no `/docs`, `/redoc` or
+  `/openapi.json`. Its stylesheet and script URLs carry a hash of the file
+  (`?v=`, `_static_version`), so browsers fetch the new one after an update.
+- **Panel headers** (`webapp.main.security_headers`, every response): a CSP
+  with `script-src 'self'` (no inline JavaScript or `on...=` handlers: the
+  server page's script is `static/dashboard.js`, template values reach it
+  through `data-` attributes, `data-confirm` forms ask first, `data-tab`
+  buttons switch tabs), `frame-ancestors 'none'` and X-Frame-Options DENY,
+  nosniff, Referrer-Policy same-origin. With an https `WEBAPP_BASE_URL`: HSTS
+  (one year, no subdomains), and a visitor who reached Cloudflare over plain
+  http (`X-Forwarded-Proto` or `CF-Visitor`) gets a 308 to the same path on
+  WEBAPP_BASE_URL's origin (never the Host header's). Tailwind reads
+  `dashboard.js` too (`@source` in `webapp/tailwind/input.css`).
 - **Post latest** (`FeedCog.post_latest`): posts the feed's newest entry that
   passes its category filter in its channel now, through `_post_cv2` /
   `_post_embeds` like the poller (image lookup, colour, Videos setting), so an
@@ -358,7 +398,10 @@ to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
 `test_api_secret.py` (every bot API route over HTTP: no, wrong or unset
 BOT_API_SECRET is 401 and does nothing, the refusal is logged without the
 value; the right one works; `test_panel_feeds.py`'s fake bot API refuses
-requests without it, so it checks the panel sends it), `test_setup_env.py`
+requests without it, so it checks the panel sends it), `test_net_guard.py`
+(private addresses refused, redirects included, the same answer for open
+and closed ports, size limits and gzip bombs, article pages; feed cards
+allow no mentions), `test_setup_env.py`
 (the setup script's existing-.env step adds a generated BOT_API_SECRET and
 changes nothing else; sources the script with a stand-in `sudo`),
 `test_legal.py`
