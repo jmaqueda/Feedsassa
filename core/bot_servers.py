@@ -1,6 +1,7 @@
 """The servers the bot is in, for its owner: the /servers command
 (cogs/owner.py) and the web panel's owner-only section (through the bot API's
-GET /api/bot/servers) both use server_list().
+GET /api/bot/servers) both use server_list(); the owner's join/leave alert
+(cogs/owner.py, OWNER_ALERT_CHANNEL_ID) uses alert_text().
 """
 
 from __future__ import annotations
@@ -74,3 +75,18 @@ def servers_text(servers: list[dict], bot_name: str = "The bot") -> str:
         lines.append(line)
         used += len(line) + 1
     return "\n".join(lines)
+
+
+def alert_text(guild: Any, joined: bool, servers: int) -> str:
+    """The owner's alert when the bot joins or leaves `guild`: which it was,
+    the server's name (no formatting), ID and members, and how many servers
+    the bot is in now."""
+    name = getattr(guild, "name", None)
+    name = f"**{discord.utils.escape_markdown(name)}**" if name else "a server"
+    details = [f"ID {guild.id}"]
+    members = getattr(guild, "member_count", None)
+    if members is not None:
+        details.append(_plural(members, "member"))
+    details.append(f"now in {_plural(servers, 'server')}")
+    head = f"📥 Joined {name}" if joined else f"📤 Left {name}"
+    return head + "\n" + " · ".join(details)

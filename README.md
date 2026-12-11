@@ -60,7 +60,7 @@ and the bot's messages still use the original name.
 
 - **Removed:** the map, calendar and moderation features (bot, web panel and database tables), the separate db-browser service, and the upstream developer's IDs as defaults. Also code nothing ran: an unused cache, retry and HTTP-client layer, per-server timezones, a RedGifs downloader limited to the upstream developer's server, and four bot API routes the panel never called. Crosspost (publishing a feed's posts in an announcement channel) is gone too: no feed used it, it stopped working after every bot restart, and it needed the Manage Messages permission.
 - **Lighter:** the bot needs no privileged intents, and its image went from 3.2 GB to about 270 MB.
-- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, the bot owner's list of the servers the bot is in (`/servers` and the panel), and debug logging (`LOG_LEVEL=DEBUG`).
+- **Added:** the web panel Log, a category filter field in the panel, a Videos setting per feed (YouTube and X follow-ups on or off), feed alerts in a channel you pick, a Post latest button (`/feeds` and the panel), the feedback conversation in the panel, the bot owner's list of the servers the bot is in (`/servers` and the panel) and a message to them when the bot joins or leaves a server, and debug logging (`LOG_LEVEL=DEBUG`).
 - **Fixed:**
   - Feed card Feedback buttons work after a restart.
   - Feeds that fail with HTTP errors count as failing.
@@ -89,7 +89,7 @@ cogs/
   feeds.py          Feed polling and posting, health, Log events
   feedback.py       /feedback, feed card Feedback button, DM listener
   help.py           /help
-  owner.py          /servers, for the bot owner only
+  owner.py          /servers and join/leave alerts, for the bot owner only
 core/
   feeds_rss.py      Fetching, parsing, posting decisions, category filter
   feeds_cv2.py      Components V2 card builder
@@ -141,6 +141,7 @@ Set the variables below; everything else in `.env.example` can stay as it is.
 | `DB_PASSWORD` | Bot, panel, database | Any strong password |
 | `BOT_OWNER_ID` | Bot, panel | Your Discord user ID |
 | `OWNER_GUILD_ID` | Optional | Your own server's ID: the only server where `/servers` is registered (changed or cleared: removed from the old server at the next start) |
+| `OWNER_ALERT_CHANNEL_ID` | Optional | A text channel in `OWNER_GUILD_ID`: the bot posts there when it joins or leaves a server (name, ID, members, new server count). A channel in another server is refused with a warning in the logs. Servers joined or left while the bot is offline aren't reported |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Panel | Developer Portal → OAuth2 |
 | `WEBAPP_SECRET_KEY` | Panel | `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `BOT_API_SECRET` | Bot, panel | Another value made the same way. The panel sends it to the bot's internal API, which refuses every request without it (and all of them while it's unset) |

@@ -17,7 +17,8 @@ cogs/feeds.py          FeedCog: poll loop, posting (CV2 + legacy embeds), health
                        webhooks, feed CRUD used by /feeds, Log events
 cogs/feedback.py       /feedback, FeedCardFeedbackButton registration, DM listener
 cogs/help.py           /help (body from resources/commands.md)
-cogs/owner.py          /servers, the bot owner's command, in OWNER_GUILD_ID only
+cogs/owner.py          /servers, the bot owner's command, in OWNER_GUILD_ID only;
+                       OwnerAlerts: joins and leaves in OWNER_ALERT_CHANNEL_ID
 core/feeds_rss.py      fetch (conditional GET), parse, per-guild posting decision,
                        category filter, templates
 core/feeds_cv2.py      CV2 LayoutView card builder, gallery/image helpers
@@ -31,7 +32,8 @@ core/api_server.py     internal aiohttp API :8090 for the web panel: a server's
                        text channels, admin check, feedback reply by DM,
                        post a feed's latest entry, the servers the bot is in;
                        every request needs BOT_API_SECRET (see Key invariants)
-core/bot_servers.py    the servers the bot is in, for /servers and the panel
+core/bot_servers.py    the servers the bot is in, for /servers and the panel;
+                       the owner's join/leave alert text
 core/status_reporter.py   data/status.json health snapshot (gateway, counters,
                        recent warnings); nothing reads it, `cat` it to check
 core/colors.py         colour parser (names / "R, G, B" / hex); also copied
@@ -190,6 +192,20 @@ out of the built image (`docker create`, then `docker cp`).
   the session is the owner's and its id is still `BOT_OWNER_ID`
   (`webapp.main._is_bot_owner`); the panel asks the bot API
   (`GET /api/bot/servers`) only then.
+- **Join/leave alerts for the owner** (`OWNER_ALERT_CHANNEL_ID`): the
+  `OwnerAlerts` cog (`cogs/owner.py`, its own `on_guild_join` /
+  `on_guild_remove` listeners, so the feed cog's cleanup can't stop it) posts
+  one `notice_view` message (`core/bot_servers.alert_text`: joined or left,
+  name through `escape_markdown`, ID, members, `len(bot.guilds)`, which
+  discord.py has already updated) with `AllowedMentions.none()`.
+  `alert_channel` accepts only a `discord.TextChannel` whose server is
+  `OWNER_GUILD_ID` (`bot.get_channel()` searches every server, as for feeds);
+  anything else, or no `OWNER_GUILD_ID`, is refused with a warning. Unset:
+  nothing, silently. Leaving `OWNER_GUILD_ID` itself takes the channel with
+  it, so that one alert goes to `BOT_OWNER_ID` by DM (`_dm_bot_owner`). `alert_owner` never raises (any error is a warning).
+  `on_ready` checks the setting once per start (info or warning). A server
+  Discord can't reach (outage) is `guild_unavailable`, not a leave; servers
+  joined or left while the bot was offline aren't reported.
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
@@ -287,7 +303,8 @@ feedback from any server.
 ## Configuration
 
 See `.env.example`. Required: `DISCORD_TOKEN`, `DB_PASSWORD`, `BOT_OWNER_ID`;
-optional `OWNER_GUILD_ID` (the owner's server, where `/servers` is registered);
+optional `OWNER_GUILD_ID` (the owner's server, where `/servers` is registered)
+and `OWNER_ALERT_CHANNEL_ID` (a text channel there for join/leave alerts);
 for the panel `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `WEBAPP_SECRET_KEY`,
 `WEBAPP_BASE_URL` (OAuth redirect `<WEBAPP_BASE_URL>/auth/callback`);
 `BOT_API_SECRET` for both (random, e.g. `secrets.token_hex(32)`, not the
@@ -341,7 +358,10 @@ changes nothing else; sources the script with a stand-in `sudo`),
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered
 for server installs and server channels only, not User Install or DMs),
 `test_owner.py` (/servers only in OWNER_GUILD_ID and only for BOT_OWNER_ID,
-removed from a previous owner server; the bot API's server list).
+removed from a previous owner server; the bot API's server list),
+`test_owner_alerts.py` (join/leave alerts: the message, no mentions, unset,
+refused channels, failed sends, the startup check, real GUILD_CREATE /
+GUILD_DELETE payloads through discord.py).
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
 entries, scalar templates, Post latest, the owner's server list) runs in the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or

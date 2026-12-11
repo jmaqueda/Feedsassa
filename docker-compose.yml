@@ -46,6 +46,8 @@ services:
       - DISCORD_TOKEN=${DISCORD_TOKEN:?Discord token required}
       - BOT_OWNER_ID=${BOT_OWNER_ID:?Bot owner ID required (your Discord user ID)}
       - OWNER_GUILD_ID=${OWNER_GUILD_ID:-}
+      # Joins and leaves are posted here (a text channel in OWNER_GUILD_ID; optional)
+      - OWNER_ALERT_CHANNEL_ID=${OWNER_ALERT_CHANNEL_ID:-}
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID}
       # The internal API (8090) answers only requests carrying this secret
       - BOT_API_SECRET=${BOT_API_SECRET:?Bot API secret required (see .env.example)}

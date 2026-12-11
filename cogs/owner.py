@@ -9,6 +9,11 @@ answers BOT_OWNER_ID, privately. Without OWNER_GUILD_ID it isn't registered.
 bot.py calls sync_owner_command() after the global sync: it registers /servers
 in OWNER_GUILD_ID and removes it from a server it was registered in before
 (the setting changed or was cleared), remembered in data/owner_guild.json.
+
+OwnerAlerts tells the owner when the bot joins or leaves a server, with one
+message in OWNER_ALERT_CHANNEL_ID: a text channel in OWNER_GUILD_ID, never one
+in another server. Unset, nothing is sent. When the bot leaves OWNER_GUILD_ID
+itself, that channel is gone with it, so that alert goes to BOT_OWNER_ID by DM.
 """
 
 from __future__ import annotations
@@ -19,10 +24,11 @@ import os
 
 import discord
 from discord import app_commands
+from discord.ext import commands
 
-from core.bot_servers import server_list, servers_text
+from core.bot_servers import alert_text, server_list, servers_text
 from core.config import config
-from core.feeds_dashboard import BLURPLE, RED, notice_view
+from core.feeds_dashboard import BLURPLE, GREEN, RED, notice_view
 
 log = logging.getLogger("tausendsassa.owner")
 
@@ -105,7 +111,100 @@ async def sync_owner_command(bot) -> None:
     _save_registered(registered)
 
 
+def alert_channel(bot):
+    """(channel, None) for the text channel OWNER_ALERT_CHANNEL_ID names when
+    it's in OWNER_GUILD_ID, else (None, why not). bot.get_channel() searches
+    every server the bot is in, so a channel of another server is refused, as
+    a feed posts only inside its own server."""
+    channel_id = config.owner_alert_channel_id
+    if not channel_id:
+        return None, "OWNER_ALERT_CHANNEL_ID isn't set"
+    owner_guild = config.owner_guild_id
+    if not owner_guild:
+        return None, "OWNER_ALERT_CHANNEL_ID needs OWNER_GUILD_ID, the server it's in"
+    channel = bot.get_channel(channel_id)
+    if channel is None:
+        return None, (f"OWNER_ALERT_CHANNEL_ID {channel_id}: the bot can't see a channel with that ID "
+                      f"(deleted, or the bot isn't in OWNER_GUILD_ID {owner_guild}?)")
+    if getattr(getattr(channel, "guild", None), "id", None) != owner_guild:
+        return None, (f"OWNER_ALERT_CHANNEL_ID {channel_id} refused: it's in another server, "
+                      f"not OWNER_GUILD_ID {owner_guild}")
+    if not isinstance(channel, discord.TextChannel):
+        return None, f"OWNER_ALERT_CHANNEL_ID {channel_id} isn't a text channel"
+    return channel, None
+
+
+async def _dm_bot_owner(bot, view) -> None:
+    """Send `view` to BOT_OWNER_ID by DM. Raises if that's impossible."""
+    owner_id = config.owner_id
+    if not owner_id:
+        raise RuntimeError("BOT_OWNER_ID isn't set, so there's nobody to tell by DM")
+    user = bot.get_user(owner_id) or await bot.fetch_user(owner_id)
+    await user.send(view=view, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def alert_owner(bot, guild, joined: bool) -> None:
+    """Tell the bot owner in OWNER_ALERT_CHANNEL_ID that the bot joined or left
+    `guild`. Nothing without the setting. Leaving OWNER_GUILD_ID takes that
+    channel away, so that alert goes by DM. Never raises: any problem (a
+    refused channel, a failed send) is a warning."""
+    what = "joined" if joined else "left"
+    try:
+        if not config.owner_alert_channel_id:
+            return
+        channel, problem = alert_channel(bot)
+        if channel is None:
+            if not joined and guild.id == config.owner_guild_id:
+                text = (alert_text(guild, joined, len(bot.guilds))
+                        + "\n-# By DM: the alerts channel was in that server. Alerts and /servers stop "
+                          "until the bot is back there or OWNER_GUILD_ID names another server.")
+                await _dm_bot_owner(bot, notice_view(text, RED))
+                log.warning("⚠️ The bot left OWNER_GUILD_ID %s: the bot owner was told by DM", guild.id)
+                return
+            log.warning("⚠️ Owner alert not sent (%s server %s): %s", what, guild.id, problem)
+            return
+        await channel.send(view=notice_view(alert_text(guild, joined, len(bot.guilds)), GREEN if joined else RED),
+                           allowed_mentions=discord.AllowedMentions.none())
+        log.debug("Owner alert sent: %s server %s", what, guild.id)
+    except Exception as e:
+        log.warning("⚠️ Owner alert not sent (%s server %s): %s", what, getattr(guild, "id", "?"), e)
+
+
+class OwnerAlerts(commands.Cog):
+    """Joins and leaves, for the bot owner (see alert_owner). Both events are
+    dispatched after discord.py has updated bot.guilds, so the count is the
+    new one. Servers joined or left while the bot was offline aren't reported."""
+
+    def __init__(self, bot):
+        self.bot = bot
+        self._checked = False
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        # Once per start (on_ready repeats after a reconnect): say whether the
+        # setting works, so a wrong one shows in the log before the next join.
+        if self._checked or not config.owner_alert_channel_id:
+            return
+        self._checked = True
+        channel, problem = alert_channel(self.bot)
+        if channel is None:
+            log.warning("⚠️ %s. The bot owner isn't told when the bot joins or leaves a server", problem)
+        else:
+            log.info("✅ The bot owner is told in #%s when the bot joins or leaves a server", channel.name)
+
+    @commands.Cog.listener()
+    async def on_guild_join(self, guild):
+        await alert_owner(self.bot, guild, joined=True)
+
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild):
+        await alert_owner(self.bot, guild, joined=False)
+
+
 async def setup(bot):
+    # Added even without OWNER_GUILD_ID, so a set OWNER_ALERT_CHANNEL_ID
+    # without it is reported at startup.
+    await bot.add_cog(OwnerAlerts(bot), override=True)
     guild_id = config.owner_guild_id
     if not guild_id:
         log.info("OWNER_GUILD_ID isn't set: the owner command /servers isn't registered")

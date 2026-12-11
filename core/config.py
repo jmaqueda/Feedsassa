@@ -48,6 +48,20 @@ class BotConfig:
         return int(value)
 
     @property
+    def owner_alert_channel_id(self) -> Optional[int]:
+        """A text channel in OWNER_GUILD_ID where the bot tells its owner that it
+        joined or left a server (cogs/owner.py; a channel of another server is
+        refused there). Unset or not a number -> None, and no such alert is sent."""
+        value = os.getenv("OWNER_ALERT_CHANNEL_ID", "").strip()
+        if not value:
+            return None
+        if not value.isdigit():
+            log.warning("OWNER_ALERT_CHANNEL_ID isn't a channel ID (digits only): "
+                        "the bot owner isn't told about joins and leaves")
+            return None
+        return int(value)
+
+    @property
     def bot_api_secret(self) -> str:
         """Shared secret the web panel sends to the internal API
         (core/api_server.py). Empty when unset: the API then refuses every
@@ -132,6 +146,7 @@ class BotConfig:
         log.info("Bot Configuration:")
         log.info(f"  Owner ID: {self.owner_id}")
         log.info(f"  Owner server (/servers): {self.owner_guild_id or 'not set'}")
+        log.info(f"  Owner alerts channel (joins, leaves): {self.owner_alert_channel_id or 'not set'}")
         log.info(f"  Bot API secret: {'set' if self.bot_api_secret else 'NOT SET (the web panel is refused)'}")
         log.info(f"  Log Level: {self.log_level}")
         log.info(f"  RSS Poll Interval: {self.poll_interval_minutes} minutes")
