@@ -58,6 +58,11 @@ script chowns the mounted `logs/` and `data/` to it; cron never runs files
 from the clone as root. Every service uses the `x-logging` anchor (json-file,
 3 × 10 MB); the setup script prunes the project's unused images (by compose
 project label) and build cache older than a week after each update.
+The webapp image builds `webapp/static/tailwind.css` with the Tailwind CLI
+pinned in `Dockerfile.webapp` (version plus checksums; change them together).
+The checked-in copy is that build's output, for running the panel without
+Docker: after changing Tailwind's version or the templates' classes, copy it
+out of the built image (`docker create`, then `docker cp`).
 
 ## Key invariants
 

@@ -9,7 +9,7 @@
       Only servers where you have admin permissions and the bot is active.
     </p>
   </div>
-  <span class="text-xs px-2.5 py-1 rounded-full bg-discord/15 text-discord border border-discord/30">{{ guilds|length }} servers</span>
+  <span class="text-xs px-2.5 py-1 rounded-full bg-discord/15 text-discord border border-discord/30">{{ guilds|length }} {{ "server" if guilds|length == 1 else "servers" }}</span>
 </div>
 
 {# Bot owner only (BOT_OWNER_ID): every server the bot is in, from the bot.
