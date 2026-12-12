@@ -176,6 +176,89 @@ async def main():
     check(await ask(77, 3) == (200, {"admin": False}), "not a member (REST says unknown) -> not admin")
     check((await ask(78, 1))[0] == 404, "bot not in that server -> 404")
 
+    print("at most MAX_FEEDS_PER_GUILD feeds per server")
+    from core import feeds_add, feeds_dashboard
+    from core.feeds_config import MAX_FEEDS_PER_GUILD
+
+    class LimitFeeds:
+        def __init__(self, n):
+            self.n, self.created = n, []
+
+        async def count_guild_feeds(self, gid):
+            return self.n
+
+        async def create_feed(self, gid, data):
+            self.created.append(data)
+            self.n += 1
+            return types.SimpleNamespace(id=self.n, name=data["name"], channel_id=data["channel_id"],
+                                         feed_url=data["feed_url"])
+
+    class LimitEvents:
+        async def add(self, *a, **kw):
+            pass
+
+    def limit_cog(n):
+        cog = types.SimpleNamespace(bot=types.SimpleNamespace(db=types.SimpleNamespace(
+            feeds=LimitFeeds(n), events=LimitEvents())), log=log, _feeds_cache={}, stats={},
+            _channel_label=lambda cid: "#news", _feed_to_dict=lambda f: {"name": f.name})
+        cog.feed_limit_problem = types.MethodType(FeedCog.feed_limit_problem, cog)
+        cog.add_feed = types.MethodType(FeedCog.add_feed, cog)
+        return cog
+
+    def new_feed(name):
+        return {"name": name, "feed_url": "https://example.com/f", "channel_id": 10, "max_items": 3,
+                "embed_template": {"cv2": True}}
+
+    cog = limit_cog(MAX_FEEDS_PER_GUILD - 1)
+    check(await cog.feed_limit_problem(5) is None, "49 feeds: room for one more")
+    check(await cog.add_feed(5, new_feed("Fifty")) is True and len(cog.bot.db.feeds.created) == 1,
+          "the 50th is added")
+    problem = await cog.feed_limit_problem(5)
+    check(problem and "50 feeds" in problem and "Delete one" in problem, "50 feeds: says why: %s" % problem)
+    check(await cog.add_feed(5, new_feed("Fifty-one")) is False and len(cog.bot.db.feeds.created) == 1,
+          "the 51st is refused by add_feed itself")
+
+    class Resp:
+        def __init__(self):
+            self.sent, self.edited, self.deferred = [], None, False
+
+        async def send_message(self, content=None, **kw):
+            self.sent.append(kw.get("view") or content)
+
+        async def edit_message(self, **kw):
+            self.edited = kw
+
+        async def defer(self, **kw):
+            self.deferred = True
+
+    def admin_interaction():
+        return types.SimpleNamespace(
+            user=types.SimpleNamespace(guild_permissions=types.SimpleNamespace(administrator=True)),
+            guild=types.SimpleNamespace(id=5), response=Resp())
+
+    def says(view):
+        return " ".join(i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay))
+
+    full = limit_cog(MAX_FEEDS_PER_GUILD)
+    it = admin_interaction()
+    await feeds_dashboard._AddButton(full).callback(it)
+    check(it.response.edited is None and len(it.response.sent) == 1 and "Delete one" in says(it.response.sent[0]),
+          "/feeds Add: the add flow doesn't open, it says why")
+    it = admin_interaction()
+    await feeds_dashboard._AddButton(limit_cog(3)).callback(it)
+    check(it.response.edited is not None and not it.response.sent, "/feeds Add with room: the add flow opens")
+    for label, button in (
+            ("RSS form's Create", feeds_dashboard._AddCreateButton(types.SimpleNamespace(
+                cog=full, name="X", feed_url="https://example.com/f", channel_id=10, avatar_url=None,
+                color_hex="#3498DB"))),
+            ("Reddit/Bluesky preview's Confirm", feeds_add._PreviewConfirmButton(types.SimpleNamespace(
+                cog=full, channel_id=10, feed_name="X", feed_url="https://example.com/f", avatar_url=None,
+                feed_type="bluesky", preview_msg=None)))):
+        it = admin_interaction()
+        await button.callback(it)
+        check(not it.response.deferred and "Delete one" in says(it.response.sent[0])
+              and full.bot.db.feeds.created == [], "%s: refused before anything is added" % label)
+
     print(f"\nALL PASSED ({ok_count} checks)")
 
 

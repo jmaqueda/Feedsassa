@@ -339,6 +339,10 @@ class _PreviewConfirmButton(discord.ui.Button):
         if not L.channel_id:
             await interaction.response.send_message("❌ Select a channel first.", ephemeral=True)
             return
+        if problem := await L.cog.feed_limit_problem(interaction.guild.id):
+            from core.feeds_dashboard import notice_view, RED
+            await interaction.response.send_message(view=notice_view(f"❌ {problem}", RED), ephemeral=True)
+            return
 
         await interaction.response.defer()
 

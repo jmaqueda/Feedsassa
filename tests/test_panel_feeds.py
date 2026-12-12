@@ -313,6 +313,21 @@ try:
         finally:
             m.BOT_OWNER_ID = real_owner
 
+        print("at most MAX_FEEDS_PER_GUILD feeds per server")
+        have = run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0]
+        check(f'action="/guild/{GID}/feeds"' in c.get(f"/guild/{GID}").text, "%d feeds: the Add feed form is there" % have)
+        run("INSERT INTO feeds (guild_id, name, feed_url, channel_id) "
+            "SELECT $1, 'Filler ' || i, 'https://example.com/' || i, 5 FROM generate_series(1, $2) i",
+            GID, m.MAX_FEEDS_PER_GUILD - have)
+        page = c.get(f"/guild/{GID}").text
+        check(f'action="/guild/{GID}/feeds"' not in page and "50 is the most a server can have" in page,
+              "50 feeds: a note instead of the form")
+        r = c.post(f"/guild/{GID}/feeds", data=form("FiftyOne"), follow_redirects=True)
+        check("This server has 50 feeds" in r.text and "Nothing was saved" in r.text, "creating a 51st is refused")
+        check(run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0] == 50, "nothing was saved")
+        run("DELETE FROM feeds WHERE guild_id=$1 AND name LIKE 'Filler %'", GID)
+        check(f'action="/guild/{GID}/feeds"' in c.get(f"/guild/{GID}").text, "after deleting some, the form is back")
+
 
         print("save: category filter")
         check(save("WithCats", categories="") == 303, "save -> 303")

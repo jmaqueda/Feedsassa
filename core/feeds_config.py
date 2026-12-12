@@ -11,6 +11,18 @@ FAILURE_THRESHOLD = config.failure_threshold
 # stays below that: an entry that can never be posted fails at most
 # FAILURE_THRESHOLD - 1 polls, and can't turn its feed off by itself.
 POST_RETRIES = max(0, FAILURE_THRESHOLD - 2)
+# The most feeds one server can have, enabled or not (FeedCog.add_feed, the
+# /feeds Add buttons). The bot is public and polls every feed each minute, so
+# one server can't make it fetch an unbounded number of URLs. The web panel
+# keeps a copy (webapp.main.MAX_FEEDS_PER_GUILD); tests/test_panel_template.py
+# checks the two match.
+MAX_FEEDS_PER_GUILD = 50
+
+
+def feed_limit_text(count: int) -> str:
+    """What an admin sees when their server has no room for another feed."""
+    return (f"This server has {count} feeds, and {MAX_FEEDS_PER_GUILD} is the most a server "
+            "can have. Delete one to add another.")
 
 def is_bluesky_feed_url(url: str) -> bool:
     """Check if the given URL is a Bluesky profile feed"""

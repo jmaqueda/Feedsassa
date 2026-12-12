@@ -592,6 +592,9 @@ async def main():
             # Like the real repository: disabled feeds only on request.
             return [f for f in [feed] if f.enabled or not enabled_only]
 
+        async def count_guild_feeds(self, guild_id):
+            return 1
+
         async def create_feed(self, guild_id, data):
             self.created = data
             return Feed(id=11, name=data["name"], feed_url=data["feed_url"], channel_id=data["channel_id"],
@@ -606,7 +609,7 @@ async def main():
                                 get_channel=lambda cid: types.SimpleNamespace(name="feed-test") if cid == 2 else None)
     stub = types.SimpleNamespace(log=log, bot=bot, _feeds_cache={1: [{"name": "ANN", "feed_url": "https://ann"}]},
                                  stats={})
-    for meth in ("_feed_to_dict", "_record_feed_change", "_channel_label"):
+    for meth in ("_feed_to_dict", "_record_feed_change", "_channel_label", "feed_limit_problem"):
         setattr(stub, meth, types.MethodType(getattr(FeedCog, meth), stub))
     admin = types.SimpleNamespace(id=557, display_name="yamisage", name="yami")
 

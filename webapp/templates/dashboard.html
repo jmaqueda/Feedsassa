@@ -191,7 +191,13 @@
     <p class="text-sm text-muted text-center py-4 mb-4">No feeds configured.</p>
     {% endif %}
 
-    {# Add feed form #}
+    {# Add feed form, unless the server has the most feeds it can have #}
+    {% if feeds | length >= max_feeds_per_guild %}
+    <p class="px-3 py-2 text-sm text-muted rounded-lg border border-dashed border-border">
+      This server has {{ feeds | length }} feeds, and {{ max_feeds_per_guild }} is the most a server can have.
+      Delete one to add another.
+    </p>
+    {% else %}
     <details class="rounded-lg border border-dashed border-border">
       <summary class="px-3 py-2 text-sm text-muted hover:text-white cursor-pointer list-none flex items-center gap-2">
         <span>+</span> Add feed
@@ -264,6 +270,7 @@
         </form>
       </div>
     </details>
+    {% endif %}
   </div>
 
   {# ── Feedback ── #}

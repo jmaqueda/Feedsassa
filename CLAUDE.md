@@ -67,6 +67,9 @@ script chowns the mounted `logs/` and `data/` to it; cron never runs files
 from the clone as root. Every service uses the `x-logging` anchor (json-file,
 3 × 10 MB); the setup script prunes the project's unused images (by compose
 project label) and build cache older than a week after each update.
+Both images pin every Python library, dependencies included (`requirements.txt`,
+`requirements.webapp.txt`: a `pip freeze`, so builds are repeatable); update
+them as their header comments say, and the CI's pip-audit step checks both.
 The webapp image builds `webapp/static/tailwind.css` with the Tailwind CLI
 pinned in `Dockerfile.webapp` (version plus checksums; change them together).
 The checked-in copy is that build's output, for running the panel without
@@ -93,6 +96,15 @@ out of the built image (`docker create`, then `docker cp`).
   its image, and YouTube channel feeds post cards instead of the player. GIF
   hosts (Imgur, Giphy, Tenor) are not affected. Set with the `/feeds` Videos
   button or the panel checkbox; Log wording "video follow-ups on/off".
+- **At most 50 feeds per server** (`feeds_config.MAX_FEEDS_PER_GUILD`, enabled
+  or not; the bot is public and polls every feed each minute):
+  `FeedCog.add_feed` refuses more, counting in the database
+  (`FeedRepository.count_guild_feeds`, since the panel adds feeds too), and the
+  `/feeds` Add button, the RSS form's Create and the Reddit/Bluesky preview's
+  Confirm say why first (`FeedCog.feed_limit_problem`, `feed_limit_text`). The
+  panel's create route counts too, and its server page shows a note instead of
+  the Add feed form. The panel keeps a copy (`webapp.main.MAX_FEEDS_PER_GUILD`);
+  `test_panel_template.py` checks the two match.
 - **Disabled feeds stay cached**: the cog loads feeds with
   `get_guild_feeds(..., enabled_only=False)`; the poll loop skips disabled
   feeds itself. (The repository's default is enabled-only.)
@@ -394,7 +406,8 @@ latest: /feeds button, bot API route, what's posted and what's refused),
 `test_retry.py` (the real poll loop retries a new entry whose post failed, up
 to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
 `test_deleted_channel_ui.py` (/feeds won't enable a feed whose channel is gone),
-`test_security.py` (server boundaries, startup checks),
+`test_security.py` (server boundaries, startup checks, the feeds-per-server
+limit in /feeds),
 `test_api_secret.py` (every bot API route over HTTP: no, wrong or unset
 BOT_API_SECRET is 401 and does nothing, the refusal is logged without the
 value; the right one works; `test_panel_feeds.py`'s fake bot API refuses
@@ -406,7 +419,7 @@ allow no mentions), `test_setup_env.py`
 changes nothing else; sources the script with a stand-in `sudo`),
 `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
-(the panel's new-feed template matches `feeds_config.new_feed_template`; reads
+(the panel's new-feed template and feed limit match the bot's; reads
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered
 for server installs and server channels only, not User Install or DMs),
 `test_owner.py` (/servers only in OWNER_GUILD_ID and only for BOT_OWNER_ID,
@@ -418,7 +431,7 @@ GUILD_DELETE payloads through discord.py),
 SUPPORT_SERVER_URL, one warning per invalid value, at most 5 per row).
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
 entries, scalar templates, Post latest, the owner's server list, the footer's
-Support server link) runs in the webapp image against a Postgres it can
+Support server link, security headers, input checks, the feed limit) runs in the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
 with Starlette's TestClient, a session cookie signed with

@@ -16,6 +16,7 @@ from discord.ext import commands, tasks
 from core import feeds_rss as rss
 from core.feeds_config import (
     POLL_INTERVAL_MINUTES, FAILURE_THRESHOLD, POST_RETRIES,
+    MAX_FEEDS_PER_GUILD, feed_limit_text,
 )
 from core import feed_events
 from core import feeds_cv2
@@ -444,9 +445,26 @@ class FeedCog(commands.Cog):
             await feed_events.record(self.bot.db, guild_id, "info", "feed_updated",
                                      "Changed " + "; ".join(changes) + ".", cfg, actor)
 
-    async def add_feed(self, guild_id: int, feed_data: dict, actor=None) -> bool:
-        """Add a new feed to the database. `actor`: the admin, for the web panel Log."""
+    async def feed_limit_problem(self, guild_id: int) -> Optional[str]:
+        """Why this server can't have another feed (MAX_FEEDS_PER_GUILD), or None.
+        Counts in the database, which the panel writes too."""
         if not self.bot.db:
+            return None
+        count = await self.bot.db.feeds.count_guild_feeds(guild_id)
+        return feed_limit_text(count) if count >= MAX_FEEDS_PER_GUILD else None
+
+    async def add_feed(self, guild_id: int, feed_data: dict, actor=None) -> bool:
+        """Add a new feed to the database. `actor`: the admin, for the web panel Log.
+        Refused (False) when the server has MAX_FEEDS_PER_GUILD feeds; the /feeds
+        buttons check `feed_limit_problem` first to say why."""
+        if not self.bot.db:
+            return False
+        try:
+            if problem := await self.feed_limit_problem(guild_id):
+                self.log.warning(f"Feed not added for guild {guild_id}: {problem}")
+                return False
+        except Exception as e:
+            self.log.error(f"Error counting feeds for guild {guild_id}: {e}")
             return False
 
         # All new feeds must use CV2 (Components V2) — legacy embed-only feeds

@@ -102,8 +102,8 @@ jobs:
             exit 1
           fi
 
-      # The libraries actually installed in both images (the panel's aren't
-      # pinned, so this is what the last build got), against PyPI's
+      # The libraries installed in both images (all pinned, in
+      # requirements.txt and requirements.webapp.txt), against PyPI's
       # vulnerability data. Runs even if a test failed: it's its own signal.
       # One image at a time: pip-audit refuses a package listed twice with
       # different versions, and the images can differ (idna, say).

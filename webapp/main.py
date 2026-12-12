@@ -811,6 +811,13 @@ async def feed_create(
     categories: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
+    async with pool.acquire() as conn:
+        count = await conn.fetchval("SELECT count(*) FROM feeds WHERE guild_id = $1", guild_id)
+    if count >= MAX_FEEDS_PER_GUILD:
+        return _back_with_notice(
+            request, guild_id,
+            f"This server has {count} feeds, and {MAX_FEEDS_PER_GUILD} is the most a server can have. "
+            "Delete one to add another. Nothing was saved.")
     feed_url = feed_url.strip()
     if problem := _feed_url_problem(feed_url):
         return _back_with_notice(request, guild_id, problem)
@@ -1282,7 +1289,12 @@ async def monitor_channel_update(
 
 # The status menu's values (dashboard.html; db/schema.sql's feedback.status).
 FEEDBACK_STATUSES = ("new", "important", "in_progress", "archived")
+# The most feeds one server can have, enabled or not. A copy of
+# core.feeds_config.MAX_FEEDS_PER_GUILD (this image has no bot code);
+# tests/test_panel_template.py checks the two match.
+MAX_FEEDS_PER_GUILD = 50
 templates.env.globals["feedback_statuses"] = FEEDBACK_STATUSES
+templates.env.globals["max_feeds_per_guild"] = MAX_FEEDS_PER_GUILD
 
 
 @app.post("/guild/{guild_id}/feedback/{feedback_id}/status")

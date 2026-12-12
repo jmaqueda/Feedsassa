@@ -146,6 +146,9 @@ class _AddButton(discord.ui.Button):
         if not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
             return
+        if problem := await self.cog.feed_limit_problem(interaction.guild.id):
+            await interaction.response.send_message(view=notice_view(f"❌ {problem}", RED), ephemeral=True)
+            return
         from core.feeds_add import FeedTypeSelect
         await interaction.response.edit_message(view=FeedTypeSelect(self.cog))
 
@@ -622,6 +625,9 @@ class _AddCreateButton(discord.ui.Button):
             missing.append("channel")
         if missing:
             await interaction.response.send_message("❌ Still missing: " + ", ".join(missing), ephemeral=True)
+            return
+        if problem := await L.cog.feed_limit_problem(interaction.guild.id):
+            await interaction.response.send_message(view=notice_view(f"❌ {problem}", RED), ephemeral=True)
             return
 
         new_feed = {

@@ -1,5 +1,6 @@
-"""The web panel gives a new feed the same card template as /feeds, and its
-page templates keep template values out of inline JavaScript.
+"""The web panel gives a new feed the same card template as /feeds, allows the
+same number of feeds per server, and its page templates keep template values
+out of inline JavaScript.
 
 The panel image doesn't include the bot's code, so webapp.main keeps its own
 copy (_new_feed_template) of core.feeds_config.new_feed_template, which the
@@ -19,7 +20,7 @@ from pathlib import Path
 REPO = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(REPO))
 
-from core.feeds_config import new_feed_template
+from core.feeds_config import MAX_FEEDS_PER_GUILD, new_feed_template
 
 
 def panel_function(name):
@@ -51,6 +52,13 @@ for url in ("https://example.com/feed.xml", "https://bsky.app/profile/bsky.app/r
         mine, theirs = panel_template("News", url, color), new_feed_template("News", url, color)
         check(mine == theirs, "%s, colour %06X: %s" % (
             url, color, "same template" if mine == theirs else "differs: panel %r, bot %r" % (mine, theirs)))
+
+print("feeds per server: panel vs /feeds")
+tree = ast.parse((REPO / "webapp" / "main.py").read_text(encoding="utf-8"))
+panel_limit = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                   and any(getattr(t, "id", None) == "MAX_FEEDS_PER_GUILD" for t in n.targets))
+check(panel_limit == MAX_FEEDS_PER_GUILD == 50,
+      "MAX_FEEDS_PER_GUILD: panel %s, bot %s" % (panel_limit, MAX_FEEDS_PER_GUILD))
 
 print("no template values in inline JavaScript")
 TEMPLATE_VALUE = re.compile(r"\{\{|\{%")

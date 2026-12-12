@@ -39,6 +39,10 @@ class FeedRepository(BaseRepository):
         )
         return Feed.from_record(row) if row else None
 
+    async def count_guild_feeds(self, guild_id: int) -> int:
+        """How many feeds a guild has, enabled or not."""
+        return await self.count("feeds", "guild_id = $1", guild_id)
+
     async def create_feed(self, guild_id: int, feed_data: Dict[str, Any]) -> Feed:
         """Create a new feed."""
         embed_template = feed_data.get('embed_template')
