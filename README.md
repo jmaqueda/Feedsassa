@@ -30,7 +30,7 @@ and the bot's messages still use the original name.
 
 | | |
 |---|---|
-| **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts (each feed's Videos setting can turn it off). Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). |
+| **News feeds** | RSS, Atom, Reddit (subreddits and users) and Bluesky. Posts are Components V2 cards with images and galleries, plus a follow-up message for YouTube videos and X posts (each feed's Videos setting can turn it off). Each feed posts under its own name, avatar and colour, and can be limited to certain categories (e.g. only "Anime, Manga"). A server can have up to 50 feeds. |
 | **Feed health** | Fetch failures are counted per feed. A feed whose channel is deleted is turned off at once; one whose channel is locked, after 3 failed deliveries in a row. Either way it stays listed, so you can move it to another channel and enable it again, or delete it. Pick a feed alerts channel in the panel to hear when a feed starts failing, recovers or is turned off. Without one (or if it's deleted), the server owner gets a DM when a feed is turned off. |
 | **Feedback** | `/feedback` or a feed card's Feedback button: subject, optional anonymity, a status workflow (new, important, in progress, archived) and admin notes. Admins reply by DM from the web panel; the panel shows the whole conversation, and a user's answer marks the feedback unread again. |
 | **Web panel** | Discord login for server admins: manage feeds (channel, categories, colour, videos, enable/disable), handle feedback, and read the **Log**. |
@@ -46,7 +46,13 @@ and the bot's messages still use the original name.
   </tr>
   <tr>
     <td><img src="resources/screenshots/feed-post.png" width="400" alt="Feed post: a card with the article image, Open and Feedback buttons"></td>
-    <td><img src="resources/screenshots/web-panel.png" width="400" alt="Web panel: feeds (one with videos off), feedback, Log and server settings"></td>
+    <td><img src="resources/screenshots/web-panel.png" width="400" alt="Web panel: feeds (one with videos off), feedback, the Log with a Post latest entry, and the feed alerts channel"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><strong>Servers the bot is in</strong> (bot owner only, demo data)</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="resources/screenshots/server-list.png" width="600" alt="Server list page: the owner's table of the servers the bot is in, with members, feeds and join dates"></td>
   </tr>
 </table>
 
@@ -82,7 +88,7 @@ and the bot's messages still use the original name.
   - The panel's feed URL checker always says why a check failed (it could show an empty error).
   - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
   - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS`, `AUTHORIZED_USERS`, `TEST_GUILD_ID`, `RSS_MAX_RETRIES`, `RSS_BASE_RETRY_DELAY`, `MAX_CACHE_SIZE_MB`, `MAX_MEMORY_CACHE_ITEMS`, `MAX_HTTP_CONNECTIONS` and `MAX_HTTP_CONNECTIONS_PER_HOST` (you can delete them from `.env`). `RSS_MAX_POST_AGE_SECONDS` now works.
-  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs; the bot's internal API answers only the panel (`BOT_API_SECRET`), not other containers; the panel never signs logins with `.env.example`'s public placeholder key; the bot only downloads feeds, pages and images from the public internet (never your home network or its own containers), with size limits; feed posts can't ping @everyone, roles or members; the panel sends security headers (no inline scripts, no framing, HSTS) and moves plain-http visitors to https; a weekly GitHub check reports known vulnerabilities in the bot's and panel's libraries.
+  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs; the bot's internal API answers only the panel (`BOT_API_SECRET`), not other containers; the panel never signs logins with `.env.example`'s public placeholder key; the bot only downloads feeds, pages and images from the public internet (never your home network or its own containers), with size limits; feed posts can't ping @everyone, roles or members; a server can have at most 50 feeds, so no one server can make the bot fetch an unbounded number of URLs; the panel sends security headers (no inline scripts, no framing, HSTS) and moves plain-http visitors to https; both images pin their libraries, and a weekly GitHub check reports known vulnerabilities in them.
 
 ## Architecture
 
@@ -217,7 +223,8 @@ for t in tests/test_*.py; do
 done
 ```
 
-`tests/test_panel_feeds.py` tests the web panel's feed forms, its Post latest button and the owner's server list. It skips in the bot
+`tests/test_panel_feeds.py` tests the web panel's feed forms, its Post latest button, the owner's server list,
+its security headers, input checks and the 50-feed limit. It skips in the bot
 image: it runs in the webapp image against a throwaway PostgreSQL, where it
 creates and drops its own database (the commands are at the top of the file).
 
