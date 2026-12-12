@@ -59,12 +59,30 @@ deploy/setup-ubuntu.sh install/update on Ubuntu with a Cloudflare Tunnel
                        pull changed it; tests source it (main is guarded)
 deploy/backup.sh       pg_dump to /var/backups/feedsassa; cron runs a root-owned
                        copy at /usr/local/sbin/feedsassa-backup
+deploy/setup.py        install/update on any system with Docker (Windows,
+                       macOS, other Linux; DEPLOY.md section 7): Python 3.8+,
+                       standard library only; doesn't install Docker; panel
+                       through a tunnel or on localhost only; backups through
+                       the Compose `backup` service; `setup.py backup` dumps
+                       now; tests import it (main is guarded)
 ```
 
 Deployment invariants: the panel binds to `127.0.0.1` only (published Docker
 ports bypass UFW); the bot image's UID is pinned to 1000 because the setup
-script chowns the mounted `logs/` and `data/` to it; cron never runs files
-from the clone as root. Every service uses the `x-logging` anchor (json-file,
+scripts chown the mounted `logs/` and `data/` to it (setup.py on Linux only);
+cron never runs files from the clone as root. The two setup scripts do the
+same job, so a change to one (a question, an `.env` key, a check) belongs in
+the other too: `setup-ubuntu.sh` (bash, Ubuntu, installs Docker, cron backups
+to /var/backups) and `setup.py` (any system, Docker already there). setup.py
+keeps to Python 3.8 syntax and the standard library, prints ASCII only, and
+decodes command output as UTF-8 (Windows consoles). Its backups are the
+Compose `backup` service (profile `backup`, `postgres:16-alpine`'s pg_dump,
+no ports): a dump into `./backups` (git- and docker-ignored) when the newest
+is a day old, checked every 10 minutes, older than `BACKUP_KEEP_DAYS` removed;
+setup.py dumps before each update into the same folder. A live server set up
+by setup-ubuntu.sh never enables that profile. `.env` and `backups/` are only
+readable by the user (600/700, or on Windows an ACL of the user, SYSTEM and
+Administrators). Every service uses the `x-logging` anchor (json-file,
 3 × 10 MB); the setup script prunes the project's unused images (by compose
 project label) and build cache older than a week after each update.
 Both images pin every Python library, dependencies included (`requirements.txt`,
@@ -439,6 +457,10 @@ mentions, a title, URL or author can't add a link, and entry links are
 encoded so Discord accepts them), `test_setup_env.py`
 (the setup script's existing-.env step adds a generated BOT_API_SECRET and
 changes nothing else; sources the script with a stand-in `sudo`),
+`test_setup_py.py` (deploy/setup.py on any system: the first run's questions
+and the .env they write, an existing .env, `backup` with a stand-in docker,
+Docker through sudo on Linux, the summary, the Compose backup service, Python
+3.8 grammar; runs on Windows too),
 `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template and feed limit match the bot's; reads

@@ -1,9 +1,15 @@
-# Deploying Feedsassa on an Ubuntu server
+# Deploying Feedsassa
 
 This runs Feedsassa on a Linux server you already have (it happily shares one
 with, say, a Minecraft server) and publishes the web panel through a
 **Cloudflare Tunnel**: the server makes an outbound connection to Cloudflare,
 so no inbound port is opened and no certificate is managed on the server.
+
+**Two setup scripts:** `deploy/setup-ubuntu.sh` for an Ubuntu server
+(sections 2 to 6; it also installs Docker), and `deploy/setup.py` for any
+other computer with Docker: Windows, macOS or another Linux
+([section 7](#7-any-other-system-windows-macos-other-linux)). Section 1 is
+for both. Use one script or the other for an install, not both.
 
 ```
 Discord  <── bot (outbound)
@@ -190,3 +196,117 @@ Older versions also kept a `data/cache` folder, which can be deleted.
 | The script stops with "No input" | Run it in an interactive session: `ssh -t user@server bash ~/feedsassa/deploy/setup-ubuntu.sh` |
 | Bot can't post in a channel | It needs Manage Webhooks there; the web panel's Log says which channel and why. |
 | Is the bot connected? | `cat ~/feedsassa/data/status.json`: gateway status, loaded cogs, counters and recent warnings, updated by the running bot. |
+
+## 7. Any other system: Windows, macOS, other Linux
+
+`deploy/setup.py` does what `setup-ubuntu.sh` does on any computer with
+Docker: Windows, macOS, or Linux such as Debian, Fedora or a 64-bit Raspberry
+Pi OS. It's one Python script, so the steps are the same everywhere.
+
+**You need:**
+- Docker with Compose v2: [Docker Desktop](https://docs.docker.com/desktop/)
+  on Windows and macOS, [Docker Engine](https://docs.docker.com/engine/install/)
+  on Linux. The script checks for it but doesn't install it.
+- git, and Python 3.8 or newer. macOS and most Linux systems have both
+  (`python3 --version`); on Windows: `winget install Git.Git Python.Python.3.12`.
+- A Discord application (section 1). A domain and a Cloudflare Tunnel
+  (section 1) only if the panel should be reachable from other computers;
+  without them, it works on this computer at `http://localhost:8081`.
+
+### Install
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/jmaqueda/Feedsassa.git $HOME\feedsassa
+py $HOME\feedsassa\deploy\setup.py
+```
+
+macOS and Linux:
+
+```bash
+git clone https://github.com/jmaqueda/Feedsassa.git ~/feedsassa
+python3 ~/feedsassa/deploy/setup.py
+```
+
+The first run asks questions, so run it in a terminal you can type into (on
+Windows: PowerShell, Command Prompt or Windows Terminal, not Git Bash's
+window; over SSH: `ssh -t`). It:
+1. checks Docker, its memory and the free disk. On Linux it uses `sudo` when
+   your user can't use Docker directly, makes Docker start at boot, and gives
+   `logs/` and `data/` to the bot's user (UID 1000);
+2. asks for the bot token, application ID, client secret and your Discord user
+   ID (secrets are typed hidden), then the panel's hostname (press Enter to
+   use the panel on this computer only) and, with a hostname, the tunnel
+   token; then, optionally, a contact and your country for the privacy policy
+   and terms. It writes `.env` so only you can read it (mode 600; on Windows
+   only your account, SYSTEM and Administrators), generating the database
+   password, the session key and the bot API secret;
+3. builds and starts the containers, with daily backups (below) unless you
+   pass `--no-backups` on that first run;
+4. checks that the panel answers, the bot logged in, the tunnel connected (if
+   used) and a backup was made, and prints the remaining steps: the OAuth
+   redirect, the invite link and the panel's address.
+
+Run it again at any time to update, as on Ubuntu: it pulls the code, backs up
+the database, rebuilds, restarts and removes the old images, and never
+overwrites `.env`. `--branch` picks another branch.
+
+On Windows and macOS the bot runs only while Docker Desktop runs: turn on
+**Settings → General → Start Docker Desktop when you sign in**, and keep the
+computer on and awake. While you're signed out or it sleeps, the bot is
+offline; for a bot other servers rely on, a server is the better home.
+
+### Day to day
+
+Run these in the `feedsassa` folder; on Windows write `py deploy\setup.py`,
+and on Linux put `sudo` before `docker` if the script said it uses sudo.
+
+| Task | Command |
+|---|---|
+| Update (backs up the database first) | `python3 deploy/setup.py` |
+| Back up now | `python3 deploy/setup.py backup` |
+| Status | `docker compose ps` |
+| Bot log / backup log | `docker logs -f tausendsassa-bot` / `docker logs tausendsassa-backup` |
+| Restart everything | `docker compose restart` |
+| Stop / start | `docker compose stop` / `docker compose up -d` |
+| Change a setting | edit `.env`, then `docker compose up -d` |
+
+### Backups
+
+With `backup` in `COMPOSE_PROFILES` (the script's default), the
+`tausendsassa-backup` container dumps the database into the clone's `backups`
+folder once a day: it checks every 10 minutes whether the newest dump is a day
+old, so a computer that sleeps or restarts still gets one. The setup script
+also makes one before each update. Dumps are kept `BACKUP_KEEP_DAYS` days
+(14); their names are in UTC. Only you can read the folder (on Linux the
+container's dumps belong to root, so copy them with `sudo`), and git and the
+Docker images leave it out. Keep copies somewhere else too.
+
+To turn backups off, take `backup` out of `COMPOSE_PROFILES` in `.env`, empty
+`LEGAL_BACKUPS` and run the setup script again: it removes the container and
+keeps the dumps already made.
+
+Restore a dump (replaces the current database; these work in any shell,
+PowerShell included):
+
+```
+docker compose stop bot webapp backup
+docker cp backups/feedsassa-YYYYMMDD-HHMMSS.sql.gz tausendsassa-db:/tmp/restore.sql.gz
+docker exec tausendsassa-db psql -U tausendsassa -d postgres -c "DROP DATABASE tausendsassa;" -c "CREATE DATABASE tausendsassa OWNER tausendsassa;"
+docker exec tausendsassa-db sh -c "gunzip -c /tmp/restore.sql.gz | psql -U tausendsassa -d tausendsassa -v ON_ERROR_STOP=1 -q > /dev/null && rm /tmp/restore.sql.gz"
+docker compose up -d
+```
+
+The security notes in section 5 apply here too: the panel is bound to
+`127.0.0.1`, and `.env` and the dumps hold secrets.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "Docker isn't running" | Start Docker Desktop (Windows, macOS) or `sudo systemctl start docker` (Linux), wait until it's ready, run the script again. |
+| `py` or `python3` isn't found | Install Python 3.8+ (Windows: `winget install Python.Python.3.12`, then open a new window). |
+| "run it in an interactive terminal" | Use PowerShell, Command Prompt or Windows Terminal (not Git Bash's window), or `ssh -t` over SSH. |
+| Discord login says "Invalid OAuth2 redirect_uri" | Add exactly `<WEBAPP_BASE_URL>/auth/callback` (for this computer only: `http://localhost:8081/auth/callback`) in the Developer Portal. |
+| The bot is offline after a restart | Docker Desktop isn't running: start it, and turn on "Start Docker Desktop when you sign in". |

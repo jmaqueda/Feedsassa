@@ -121,12 +121,16 @@ tests/              Standalone test scripts
 | `tausendsassa-webapp` | Web panel | `WEBAPP_PORT` (default 8081) on `127.0.0.1` only |
 | `tausendsassa-db` | PostgreSQL 16 | none |
 | `tausendsassa-tunnel` | Cloudflare Tunnel (optional, `COMPOSE_PROFILES=tunnel`) | none (outbound only) |
+| `tausendsassa-backup` | Daily database dumps into `backups/` (optional, `COMPOSE_PROFILES=backup`; `deploy/setup.py` turns it on) | none |
 
 ## Setup
 
 **Running it on a server?** See [DEPLOY.md](DEPLOY.md): one script sets it up on
 Ubuntu, with the web panel published through a Cloudflare Tunnel (no open
-ports). The steps below are the manual setup, e.g. for local testing.
+ports). **On Windows, macOS or another Linux**, `deploy/setup.py` does the same
+with the Docker you've installed, and can keep the panel on your own computer
+([DEPLOY.md, section 7](DEPLOY.md#7-any-other-system-windows-macos-other-linux)).
+The steps below are the manual setup, e.g. for local testing.
 
 ### Prerequisites
 
@@ -158,7 +162,7 @@ Set the variables below; everything else in `.env.example` can stay as it is.
 | `WEBAPP_URL` | Optional | Shows a "Webapp" button in `/help` |
 | `SUPPORT_SERVER_URL` | Optional | Invite to your support server (`https://discord.gg/...` or `https://discord.com/invite/...`, nothing else): a "Support server" button in `/help` and a link in the panel's footer. Any other value is ignored with a warning in the logs |
 | `WEBAPP_PORT` | Optional | Panel port on `127.0.0.1`, default 8081 (change `WEBAPP_BASE_URL` to match locally) |
-| `COMPOSE_PROFILES`, `CLOUDFLARE_TUNNEL_TOKEN` | Optional | `tunnel` plus a tunnel token publishes the panel through Cloudflare (see [DEPLOY.md](DEPLOY.md)) |
+| `COMPOSE_PROFILES`, `CLOUDFLARE_TUNNEL_TOKEN` | Optional | `tunnel` plus a tunnel token publishes the panel through Cloudflare (see [DEPLOY.md](DEPLOY.md)); `backup` makes a daily database dump into `backups/` (both: `tunnel,backup`) |
 | `LOG_LEVEL` | Optional | `DEBUG` for detailed feed, interaction and feedback logs (bot and web panel) |
 | `LEGAL_CONTACT`, `LEGAL_LOCATION`, `LEGAL_BACKUPS` | Public instance | Your contact, server location and backups for the panel's privacy policy and terms (examples in `.env.example`) |
 

@@ -136,6 +136,60 @@ services:
     networks:
       - tausendsassa-network
 
+  # Daily database backups for installs made with deploy/setup.py (any
+  # system; deploy/setup-ubuntu.sh uses a cron job on the host instead).
+  # Enabled by COMPOSE_PROFILES=backup. Every 10 minutes it checks whether the
+  # newest dump in ./backups is a day old and, if so, makes one, so a computer
+  # that sleeps or restarts still gets one a day. Dumps older than
+  # BACKUP_KEEP_DAYS days are removed. File names are in UTC.
+  backup:
+    image: postgres:16-alpine
+    container_name: tausendsassa-backup
+    restart: unless-stopped
+    logging: *logging
+    profiles: ["backup"]
+    init: true                               # stops at once on docker stop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - PGHOST=postgres
+      - PGUSER=${DB_USER:-tausendsassa}
+      - PGDATABASE=${DB_NAME:-tausendsassa}
+      - PGPASSWORD=${DB_PASSWORD:?Database password required}
+      - KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -o pipefail
+        umask 077
+        case "$$KEEP_DAYS" in
+          ''|*[!0-9]*|0*)
+            echo "BACKUP_KEEP_DAYS must be a number of days, not '$$KEEP_DAYS'; no old backups are removed." >&2
+            KEEP_DAYS= ;;
+        esac
+        sleep 60                             # let the database finish starting
+        while :; do
+          if [ -z "$$(find /backups -maxdepth 1 -name 'feedsassa-*.sql.gz' -mmin -1440 | head -n 1)" ]; then
+            out=/backups/feedsassa-$$(date -u +%Y%m%d-%H%M%S).sql.gz
+            if pg_dump --no-owner | gzip > "$$out.partial" && mv "$$out.partial" "$$out"; then
+              echo "$$(date -u +%FT%TZ) backup written: $$out ($$(du -h "$$out" | cut -f1))"
+              if [ -n "$$KEEP_DAYS" ]; then
+                find /backups -maxdepth 1 -name 'feedsassa-*.sql.gz' -mtime +"$$KEEP_DAYS" -delete
+              fi
+            else
+              rm -f "$$out.partial"
+              echo "$$(date -u +%FT%TZ) backup failed; trying again in 10 minutes" >&2
+            fi
+            find /backups -maxdepth 1 -name '*.partial' -mmin +1440 -delete
+          fi
+          sleep 600
+        done
+    networks:
+      - tausendsassa-network
+
 volumes:
   postgres_data:
     name: tausendsassa-postgres-data
