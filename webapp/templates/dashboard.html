@@ -194,8 +194,7 @@
     {# Add feed form, unless the server has the most feeds it can have #}
     {% if feeds | length >= max_feeds_per_guild %}
     <p class="px-3 py-2 text-sm text-muted rounded-lg border border-dashed border-border">
-      This server has {{ feeds | length }} feeds, and {{ max_feeds_per_guild }} is the most a server can have.
-      Delete one to add another.
+      {{ feed_limit_text(feeds | length) }}
     </p>
     {% else %}
     <details class="rounded-lg border border-dashed border-border">

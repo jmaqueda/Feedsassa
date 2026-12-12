@@ -179,6 +179,7 @@ async def main():
     print("at most MAX_FEEDS_PER_GUILD feeds per server")
     from core import feeds_add, feeds_dashboard
     from core.feeds_config import MAX_FEEDS_PER_GUILD
+    from db.repositories.feed_repository import FeedLimitReached
 
     class LimitFeeds:
         def __init__(self, n):
@@ -187,7 +188,9 @@ async def main():
         async def count_guild_feeds(self, gid):
             return self.n
 
-        async def create_feed(self, gid, data):
+        async def create_feed(self, gid, data, max_feeds=None):
+            if max_feeds is not None and self.n >= max_feeds:
+                raise FeedLimitReached(self.n)
             self.created.append(data)
             self.n += 1
             return types.SimpleNamespace(id=self.n, name=data["name"], channel_id=data["channel_id"],

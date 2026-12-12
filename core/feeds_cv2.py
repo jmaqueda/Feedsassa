@@ -136,7 +136,32 @@ def find_raw_video_url(entry_data: dict, entry_link: str = "") -> str | None:
     return None
 
 def _strip_emoji(text: str) -> str:
+    """`text` without emoji and other symbols. That includes [ ] < >, so a
+    card title can't close its own link or start another one."""
     return _EMOJI_RE.sub("", text).strip()
+
+
+# Percent-encoded in an entry URL that goes into a card's title link
+# "[title](url)": each could end the link early or start another one.
+_LINK_URL_ESCAPES = {c: f"%{ord(c):02X}" for c in "()[]<>\\\"'`"}
+_LINK_TEXT_RE = re.compile(r"[\[\]<>]")
+
+
+def _link_url(url) -> str:
+    """An entry URL ready for "[title](url)": '' unless it's http(s), and with
+    brackets, quotes, backslashes, spaces and control characters percent-encoded,
+    so the feed can't end the link early and add one of its own."""
+    url = str(url or "").strip()
+    if not re.match(r"https?://", url, re.IGNORECASE):
+        return ""
+    return "".join(_LINK_URL_ESCAPES.get(c) or (f"%{ord(c):02X}" if c.isspace() or ord(c) < 32 else c)
+                   for c in url)
+
+
+def _plain_line(text: str) -> str:
+    """Feed text for one line of a card (the author): no [ ] < >, so it can't
+    form a link, and no line breaks."""
+    return re.sub(r"\s+", " ", _LINK_TEXT_RE.sub("", text)).strip()
 
 
 def _clean_description(text: str, title: str = "") -> str:
@@ -258,7 +283,8 @@ def build_entry_view(
     container = discord.ui.Container(accent_colour=discord.Colour(feed_color))
 
     title = entry_data.get("title", feed_name)
-    url = entry_data.get("url") or entry_data.get("entry_link", "")
+    raw_url = str(entry_data.get("url") or entry_data.get("entry_link", "") or "").strip()
+    url = _link_url(raw_url)  # for the title link; the Open button gets the URL as it is
     clean_title = _strip_emoji(title)
     container.add_item(discord.ui.TextDisplay(
         f"## [{clean_title}]({url})" if url and clean_title else f"## {clean_title or title}"
@@ -266,7 +292,7 @@ def build_entry_view(
 
     # Timestamp + optional author (Reddit: "Posted by u/username · 2h ago")
     ts = _fmt_timestamp(entry_data.get("timestamp"))
-    author = entry_data.get("_author_name", "").strip()
+    author = _plain_line(entry_data.get("_author_name", ""))
     if author and author.startswith("/u/"):
         author = author[1:]  # "/u/username" → "u/username"
     byline_parts = [f"Posted by {author}"] if author else []
@@ -305,7 +331,7 @@ def build_entry_view(
     if url:
         row = discord.ui.ActionRow()
         row.add_item(discord.ui.Button(
-            label="Open", style=discord.ButtonStyle.link, url=url))
+            label="Open", style=discord.ButtonStyle.link, url=raw_url))
         if guild_id:
             # Answered by the handler the feedback cog registers at startup, so
             # the button keeps working after restarts (see FeedCardFeedbackButton).

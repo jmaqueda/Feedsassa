@@ -22,6 +22,7 @@ from core import feed_events
 from core import feeds_cv2
 from core import feeds_video
 from core import net_guard
+from db.repositories.feed_repository import FeedLimitReached
 from discord.webhook.async_ import _WebhookState
 
 # How long FeedCog._post_retries remembers an entry offered again (seconds).
@@ -455,16 +456,10 @@ class FeedCog(commands.Cog):
 
     async def add_feed(self, guild_id: int, feed_data: dict, actor=None) -> bool:
         """Add a new feed to the database. `actor`: the admin, for the web panel Log.
-        Refused (False) when the server has MAX_FEEDS_PER_GUILD feeds; the /feeds
-        buttons check `feed_limit_problem` first to say why."""
+        Refused (False) when the server has MAX_FEEDS_PER_GUILD feeds, counted in
+        the insert's transaction (FeedRepository.create_feed); the /feeds buttons
+        check `feed_limit_problem` first to say why."""
         if not self.bot.db:
-            return False
-        try:
-            if problem := await self.feed_limit_problem(guild_id):
-                self.log.warning(f"Feed not added for guild {guild_id}: {problem}")
-                return False
-        except Exception as e:
-            self.log.error(f"Error counting feeds for guild {guild_id}: {e}")
             return False
 
         # All new feeds must use CV2 (Components V2) — legacy embed-only feeds
@@ -479,7 +474,11 @@ class FeedCog(commands.Cog):
             feed_data["embed_template"] = {"cv2": True}
 
         try:
-            feed = await self.bot.db.feeds.create_feed(guild_id, feed_data)
+            try:
+                feed = await self.bot.db.feeds.create_feed(guild_id, feed_data, max_feeds=MAX_FEEDS_PER_GUILD)
+            except FeedLimitReached as full:
+                self.log.warning(f"Feed not added for guild {guild_id}: {feed_limit_text(full.count)}")
+                return False
             # Update cache
             if guild_id not in self._feeds_cache:
                 self._feeds_cache[guild_id] = []

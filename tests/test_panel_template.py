@@ -59,6 +59,17 @@ panel_limit = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,
                    and any(getattr(t, "id", None) == "MAX_FEEDS_PER_GUILD" for t in n.targets))
 check(panel_limit == MAX_FEEDS_PER_GUILD == 50,
       "MAX_FEEDS_PER_GUILD: panel %s, bot %s" % (panel_limit, MAX_FEEDS_PER_GUILD))
+from core.feeds_config import feed_limit_text
+func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "feed_limit_text")
+space = {"MAX_FEEDS_PER_GUILD": panel_limit}
+exec(compile(ast.Module(body=[func], type_ignores=[]), "webapp/main.py", "exec"), space)
+check(space["feed_limit_text"](50) == feed_limit_text(50),
+      "the panel says the same as /feeds at the limit: %s" % space["feed_limit_text"](50))
+lock = [n.value.value for n in tree.body if isinstance(n, ast.Assign)
+        and any(getattr(t, "id", None) == "LOCK_GUILD_ROW" for t in n.targets)]
+from db.repositories.feed_repository import LOCK_GUILD_ROW
+check(lock == [LOCK_GUILD_ROW],
+      "the panel's create route takes the same lock as the bot's create_feed: %s" % lock)
 
 print("no template values in inline JavaScript")
 TEMPLATE_VALUE = re.compile(r"\{\{|\{%")

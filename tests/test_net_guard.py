@@ -13,6 +13,8 @@ import asyncio
 import gzip
 import socket
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -124,8 +126,39 @@ async def gzip_bomb(request):  # 30 KB on the wire, 30 MB unpacked
                         headers={"Content-Encoding": "gzip", "Content-Type": "application/rss+xml"})
 
 
+async def slow_body(request):
+    # The page's head at once, then a byte every 0.2 s for a minute.
+    resp = web.StreamResponse(headers={"Content-Type": "text/html"})
+    await resp.prepare(request)
+    await resp.write(PAGE.encode())
+    try:
+        for _ in range(300):
+            await asyncio.sleep(0.2)
+            await resp.write(b" ")
+    except Exception:
+        pass
+    return resp
+
+
+async def trickle_headers(reader, writer):
+    # A status line and headers a byte at a time, 0.2 s apart: no single read
+    # waits long, so only a limit on the whole request ends it.
+    try:
+        for b in b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-Slow: " + b"y" * 1000:
+            writer.write(bytes([b]))
+            await writer.drain()
+            await asyncio.sleep(0.2)
+    except Exception:
+        pass
+    finally:
+        writer.close()
+
+
 async def main():
+    trickler = await asyncio.start_server(trickle_headers, "127.0.0.1", 0)
+    slow_port = trickler.sockets[0].getsockname()[1]
     runner, port, hits = await start({
+        "/slow": slow_body,
         "/feed": lambda r: asyncio.sleep(0, web.Response(body=FEED, content_type="application/rss+xml")),
         "/big": lambda r: asyncio.sleep(0, web.Response(body=BIG)),
         "/chunked": chunked_big,
@@ -216,10 +249,25 @@ async def main():
                   "a big page is read up to the limit only")
             og = await asyncio.to_thread(th._fetch_og_image_from_url, f"{base}/page")
             check(og == "https://cdn.example.com/og.jpg", "the og:image lookup works through it")
+            began = time.monotonic()
+            page = await asyncio.to_thread(net_guard.get_page, f"{base}/slow", None, 1.5)
+            took = time.monotonic() - began
+            check(took < 3 and "og:image" in page.text,
+                  f"a page sent a byte at a time stops at the time limit, with what came: {took:.1f} s")
+            began = time.monotonic()
+            exc = await asyncio.to_thread(raises, lambda: net_guard.get_page(
+                f"http://127.0.0.1:{slow_port}/", timeout=1.5), Exception)
+            took = time.monotonic() - began
+            check(isinstance(exc, TimeoutError) and took < 3,
+                  f"headers sent a byte at a time stop at the time limit too: {type(exc).__name__}, {took:.1f} s")
+            await asyncio.sleep(0.2)
+            timers = [t for t in threading.enumerate() if isinstance(t, threading.Timer)]
+            check(not timers, f"no deadline timers are left running: {timers}")
         check(isinstance(raises(lambda: net_guard.get_page("ftp://example.com/x"), Exception),
                          net_guard.BlockedAddress), "only http(s)")
     finally:
         await runner.cleanup()
+        trickler.close()
 
 
 asyncio.run(main())
@@ -233,5 +281,31 @@ view = feeds_cv2.build_entry_view({"title": "Free](https://evil.example) [x", "u
 first = next(item for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay))
 check(first.content == "## [Free(https://evil.example) x](https://real.example/a)",
       f"a title's brackets are dropped, so it can't link elsewhere: {first.content}")
+
+
+def card_parts(entry):
+    view = feeds_cv2.build_entry_view(dict({"description": ""}, **entry), "Feed")
+    texts = [i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay)]
+    opens = [i.url for i in view.walk_children() if isinstance(i, discord.ui.Button) and i.label == "Open"]
+    return texts, opens
+
+
+sneaky = "https://good.example/a)[Login](https://evil.example/x"
+texts, opens = card_parts({"title": "News", "url": sneaky})
+check(texts[0] == "## [News](https://good.example/a%29%5BLogin%5D%28https://evil.example/x)",
+      f"a URL can't close the title link and add its own: {texts[0]}")
+check(opens == [sneaky], "the Open button keeps the URL as the feed gave it")
+texts, _ = card_parts({"title": "News", "url": "https://en.wikipedia.org/wiki/Foo_(bar) x<y>" + chr(92) + "\"'`"})
+check(texts[0] == "## [News](https://en.wikipedia.org/wiki/Foo_%28bar%29%20x%3Cy%3E%5C%22%27%60)",
+      f"parentheses, spaces, angle brackets, quotes and backslashes are encoded: {texts[0]}")
+texts, _ = card_parts({"title": "News", "url": "https://example.com/plain?a=1&b=2#top"})
+check(texts[0] == "## [News](https://example.com/plain?a=1&b=2#top)", "an ordinary URL is unchanged")
+texts, opens = card_parts({"title": "News", "url": "javascript:alert(1)"})
+check(texts[0] == "## News" and opens == [], "a URL that isn't http(s) gets no link and no Open button")
+texts, _ = card_parts({"title": "News", "url": "https://real.example/a",
+                       "_author_name": "[Official notice](https://evil.example)\n## Big"})
+byline = next(t for t in texts if t.startswith("-# "))
+check(byline == "-# Posted by Official notice(https://evil.example) ## Big",
+      f"an author can't add a link or a new line: {byline}")
 
 print(f"\nAll {ok_count} checks passed.")

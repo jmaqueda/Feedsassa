@@ -98,13 +98,17 @@ out of the built image (`docker create`, then `docker cp`).
   button or the panel checkbox; Log wording "video follow-ups on/off".
 - **At most 50 feeds per server** (`feeds_config.MAX_FEEDS_PER_GUILD`, enabled
   or not; the bot is public and polls every feed each minute):
-  `FeedCog.add_feed` refuses more, counting in the database
-  (`FeedRepository.count_guild_feeds`, since the panel adds feeds too), and the
-  `/feeds` Add button, the RSS form's Create and the Reddit/Bluesky preview's
-  Confirm say why first (`FeedCog.feed_limit_problem`, `feed_limit_text`). The
-  panel's create route counts too, and its server page shows a note instead of
-  the Add feed form. The panel keeps a copy (`webapp.main.MAX_FEEDS_PER_GUILD`);
-  `test_panel_template.py` checks the two match.
+  `FeedCog.add_feed` refuses more (`FeedRepository.create_feed(max_feeds=)`
+  raises `FeedLimitReached`), and the `/feeds` Add button, the RSS form's
+  Create and the Reddit/Bluesky preview's Confirm say why first
+  (`FeedCog.feed_limit_problem`, `feed_limit_text`). The panel's create route
+  refuses too, and its server page shows a note instead of the Add feed form.
+  Both count in the insert's transaction while holding the server's `guilds`
+  row (`LOCK_GUILD_ROW`, `FOR NO KEY UPDATE`, in the repository and in
+  `webapp.main`), so adds at the same moment, from /feeds or the panel, can't
+  pass the limit together. The panel keeps copies
+  (`webapp.main.MAX_FEEDS_PER_GUILD`, `feed_limit_text`);
+  `test_panel_template.py` checks the limits match.
 - **Disabled feeds stay cached**: the cog loads feeds with
   `get_guild_feeds(..., enabled_only=False)`; the poll loop skips disabled
   feeds itself. (The repository's default is enabled-only.)
@@ -234,7 +238,10 @@ out of the built image (`docker create`, then `docker cp`).
   request); the article-page og:image lookup (`feeds_thumbnails._get_page`,
   blocking, in a thread) uses `net_guard.get_page()` (urllib3, connects to the
   address it checked, TLS still verified against the name, up to 5 redirects,
-  each checked). Sizes: feeds at most `FEED_MAX_BYTES` (10 MB, refused past
+  each checked, 10 seconds in all: `_Cutoff` shuts the connection down at the
+  deadline from a timer thread, mid-handshake or mid-header too, since a
+  socket timeout only limits each read and a server could send a byte at a
+  time). Sizes: feeds at most `FEED_MAX_BYTES` (10 MB, refused past
   it, after decompression), article pages read up to `PAGE_MAX_BYTES` (2 MB),
   image attachments `MAX_ATTACH_IMAGE_BYTES`. A refusal reads the same whether
   anything listens at that address or not (`net_guard.refusal`, in the Log,
@@ -244,11 +251,16 @@ out of the built image (`docker create`, then `docker cp`).
   aiohttp session aren't affected. Fixed hosts (Reddit's and Bluesky's APIs)
   use plain sessions.
 - **Feed posts never ping**: every feed post, edit, video follow-up and
-  /feeds preview passes `AllowedMentions.none()` (`cogs.feeds.NO_MENTIONS`):
-  entry text can say @everyone and webhooks may always mention everyone, and
-  webhooks made from the cache don't use the bot's own default (also none,
-  `bot.py`). Card titles lose `[`, `]`, `<`, `>` (`feeds_cv2._strip_emoji`),
-  so a title can't hide another link.
+  /feeds preview passes `AllowedMentions.none()` (`cogs.feeds.NO_MENTIONS`;
+  the preview in `feeds_add` builds its own): entry text can say @everyone and
+  webhooks may always mention everyone, and webhooks made from the cache don't
+  use the bot's own default (also none, `bot.py`).
+- **Feed text can't add links to a card**: the title loses `[`, `]`, `<`, `>`
+  (`feeds_cv2._strip_emoji`); the entry URL in the title link is http(s) only,
+  with brackets, quotes, backslashes and spaces percent-encoded
+  (`feeds_cv2._link_url`; the Open button gets it as it is), and the author
+  line loses `[`, `]`, `<`, `>` and line breaks (`_plain_line`). Descriptions
+  lose Markdown links (`_clean_description`).
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
@@ -413,8 +425,9 @@ BOT_API_SECRET is 401 and does nothing, the refusal is logged without the
 value; the right one works; `test_panel_feeds.py`'s fake bot API refuses
 requests without it, so it checks the panel sends it), `test_net_guard.py`
 (private addresses refused, redirects included, the same answer for open
-and closed ports, size limits and gzip bombs, article pages; feed cards
-allow no mentions), `test_setup_env.py`
+and closed ports, size limits and gzip bombs, article pages and their time
+limit against servers that send a byte at a time; feed cards allow no
+mentions, and a title, URL or author can't add a link), `test_setup_env.py`
 (the setup script's existing-.env step adds a generated BOT_API_SECRET and
 changes nothing else; sources the script with a stand-in `sudo`),
 `test_legal.py`
@@ -431,7 +444,9 @@ GUILD_DELETE payloads through discord.py),
 SUPPORT_SERVER_URL, one warning per invalid value, at most 5 per row).
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
 entries, scalar templates, Post latest, the owner's server list, the footer's
-Support server link, security headers, input checks, the feed limit) runs in the webapp image against a Postgres it can
+Support server link, security headers, input checks, the feed limit, also
+with the panel and the bot's repository adding at the same moment) runs in
+the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
 with Starlette's TestClient, a session cookie signed with

@@ -799,6 +799,27 @@ def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list
 
 # ── Feed CRUD routes ──────────────────────────────────────────────────────────
 
+# The most feeds one server can have, enabled or not. A copy of
+# core.feeds_config.MAX_FEEDS_PER_GUILD (this image has no bot code);
+# tests/test_panel_template.py checks the two match.
+MAX_FEEDS_PER_GUILD = 50
+# Held while counting a server's feeds and adding one. The bot takes the same
+# lock (db.repositories.feed_repository.LOCK_GUILD_ROW), so adds at the same
+# moment, here or in /feeds, can't pass the limit together.
+LOCK_GUILD_ROW = "SELECT 1 FROM guilds WHERE id = $1 FOR NO KEY UPDATE"
+
+
+def feed_limit_text(count: int) -> str:
+    """What an admin sees when their server has no room for another feed
+    (the bot's copy: core.feeds_config.feed_limit_text)."""
+    return (f"This server has {count} feeds, and {MAX_FEEDS_PER_GUILD} is the most a server "
+            "can have. Delete one to add another.")
+
+
+templates.env.globals["max_feeds_per_guild"] = MAX_FEEDS_PER_GUILD
+templates.env.globals["feed_limit_text"] = feed_limit_text
+
+
 @app.post("/guild/{guild_id}/feeds")
 async def feed_create(
     request: Request,
@@ -811,13 +832,6 @@ async def feed_create(
     categories: Optional[str] = Form(None),
 ):
     user = await _require_guild_access(request, guild_id)
-    async with pool.acquire() as conn:
-        count = await conn.fetchval("SELECT count(*) FROM feeds WHERE guild_id = $1", guild_id)
-    if count >= MAX_FEEDS_PER_GUILD:
-        return _back_with_notice(
-            request, guild_id,
-            f"This server has {count} feeds, and {MAX_FEEDS_PER_GUILD} is the most a server can have. "
-            "Delete one to add another. Nothing was saved.")
     feed_url = feed_url.strip()
     if problem := _feed_url_problem(feed_url):
         return _back_with_notice(request, guild_id, problem)
@@ -839,15 +853,20 @@ async def feed_create(
     if not videos:
         template["video_followups"] = False
     async with pool.acquire() as conn:
-        new_id = await conn.fetchval(
-            """INSERT INTO feeds
-               (guild_id, name, feed_url, channel_id, avatar_url,
-                color, embed_template, enabled, failure_count)
-               VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,true,0)
-               RETURNING id""",
-            guild_id, name, feed_url, channel, avatar_url or None,
-            color_value, json.dumps(template),
-        )
+        async with conn.transaction():
+            await conn.execute(LOCK_GUILD_ROW, guild_id)
+            count = await conn.fetchval("SELECT count(*) FROM feeds WHERE guild_id = $1", guild_id)
+            new_id = None if count >= MAX_FEEDS_PER_GUILD else await conn.fetchval(
+                """INSERT INTO feeds
+                   (guild_id, name, feed_url, channel_id, avatar_url,
+                    color, embed_template, enabled, failure_count)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,true,0)
+                   RETURNING id""",
+                guild_id, name, feed_url, channel, avatar_url or None,
+                color_value, json.dumps(template),
+            )
+    if new_id is None:
+        return _back_with_notice(request, guild_id, f"{feed_limit_text(count)} Nothing was saved.")
     labels = _channel_labels(channels)
     extras = (([f"only categories: {', '.join(cats)}"] if cats else [])
               + ([] if videos else ["video follow-ups off"]))
@@ -1289,12 +1308,7 @@ async def monitor_channel_update(
 
 # The status menu's values (dashboard.html; db/schema.sql's feedback.status).
 FEEDBACK_STATUSES = ("new", "important", "in_progress", "archived")
-# The most feeds one server can have, enabled or not. A copy of
-# core.feeds_config.MAX_FEEDS_PER_GUILD (this image has no bot code);
-# tests/test_panel_template.py checks the two match.
-MAX_FEEDS_PER_GUILD = 50
 templates.env.globals["feedback_statuses"] = FEEDBACK_STATUSES
-templates.env.globals["max_feeds_per_guild"] = MAX_FEEDS_PER_GUILD
 
 
 @app.post("/guild/{guild_id}/feedback/{feedback_id}/status")

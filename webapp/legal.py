@@ -56,8 +56,8 @@ operator named in Section 10, not by the authors of that software.
 ### Technical Data
 - **Log Files**: Error and operational logs of the Bot and Web Panel. They
   can include Discord user and server IDs (for example of admins who log in
-  to the Web Panel or change a setting), never the ID of an anonymous
-  feedback sender.
+  to the Web Panel or change a setting, or of members who send named feedback
+  or reply to it by DM), never the ID of an anonymous feedback sender.
 - **Cache Data**: HTTP caching for feed requests (ETag, Last-Modified) and
   cached webhook details, managed automatically.
 
@@ -92,7 +92,9 @@ as each feature requires (Section 4).
   or until admins or the operator delete them.
 - **Activity Log**: Entries are deleted after 30 days.
 - **Posted-Entry Records** (to avoid posting duplicates): Pruned automatically.
-- **Log Files**: Kept for at most 30 days, then deleted.
+- **Log Files**: The Bot's log files are deleted after 30 days. The Bot's
+  and Web Panel's console logs are limited to 30 MB per service, oldest lines
+  first out, and start over whenever the service is updated.
 - **Cache**: Cleaned up automatically.
 - **Backups**: Deleted data can stay in backups until those expire (see
   "Backups" above).

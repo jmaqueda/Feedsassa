@@ -1,7 +1,9 @@
 """The web panel's feed routes against a real Postgres: the dashboard, saving
 and creating feeds (category filter, colour, Videos checkbox), the Log entries
 they write, fields that can't be set from the panel (crosspost, webhook URL,
-bot name), and the bot owner's list of the servers the bot is in.
+bot name), the bot owner's list of the servers the bot is in, and the
+feeds-per-server limit (also the bot's FeedRepository.create_feed, at the
+same moment as the panel).
 
 It needs the webapp image (FastAPI) and a Postgres server it may create a
 database on. It creates its own throwaway database, loads db/schema.sql into
@@ -325,7 +327,39 @@ try:
         r = c.post(f"/guild/{GID}/feeds", data=form("FiftyOne"), follow_redirects=True)
         check("This server has 50 feeds" in r.text and "Nothing was saved" in r.text, "creating a 51st is refused")
         check(run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0] == 50, "nothing was saved")
-        run("DELETE FROM feeds WHERE guild_id=$1 AND name LIKE 'Filler %'", GID)
+
+        # Adds at the same moment, at 49 feeds: 4 from the panel, 4 from the
+        # bot's repository (as /feeds does). Both count under the server row's
+        # lock in the insert's transaction, so exactly one gets the last place.
+        from concurrent.futures import ThreadPoolExecutor
+        from db.repositories.feed_repository import FeedLimitReached, FeedRepository
+        run("DELETE FROM feeds WHERE guild_id=$1 AND name = 'Filler 1'", GID)
+
+        async def bot_adds(n):
+            bot_pool = await asyncpg.create_pool(database=DB_NAME, min_size=n, max_size=n, **SERVER)
+            try:
+                repo = FeedRepository(bot_pool)
+                return await asyncio.gather(*(
+                    repo.create_feed(GID, {"name": f"BotRace{i}", "feed_url": "https://example.com/b",
+                                           "channel_id": 5}, max_feeds=m.MAX_FEEDS_PER_GUILD)
+                    for i in range(n)), return_exceptions=True)
+            finally:
+                await bot_pool.close()
+
+        with ThreadPoolExecutor(8) as pool_x:
+            from_bot = pool_x.submit(lambda: asyncio.run(bot_adds(4)))
+            list(pool_x.map(lambda i: c.post(f"/guild/{GID}/feeds", data=form(f"Race{i}"),
+                                              follow_redirects=False), range(4)))
+            from_bot = from_bot.result()
+        raced = run("SELECT name FROM feeds WHERE guild_id=$1 AND name LIKE '%Race%'", GID, fetch=True)
+        total = run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0]
+        check(total == 50 and len(raced) == 1,
+              f"8 adds at once at 49 feeds: one is saved ({[r[0] for r in raced]}), {total} in all")
+        refused = [r for r in from_bot if isinstance(r, FeedLimitReached)]
+        check(all(isinstance(r, FeedLimitReached) or r.name.startswith("BotRace") for r in from_bot)
+              and all(r.count == 50 for r in refused),
+              "the bot's refused adds say the server has 50 feeds, nothing else failed")
+        run("DELETE FROM feeds WHERE guild_id=$1 AND (name LIKE 'Filler %' OR name LIKE '%Race%')", GID)
         check(f'action="/guild/{GID}/feeds"' in c.get(f"/guild/{GID}").text, "after deleting some, the form is back")
 
 

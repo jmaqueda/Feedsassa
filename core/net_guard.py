@@ -15,7 +15,8 @@ memory past a size limit:
   runs once per request, not per redirect).
 - get_page(): the same rules for the blocking article-page lookup
   (core.feeds_thumbnails). It connects to the address it checked (no second
-  DNS lookup) and follows at most MAX_REDIRECTS redirects, each checked again.
+  DNS lookup), follows at most MAX_REDIRECTS redirects, each checked again,
+  and takes `timeout` seconds in all, however slowly the server answers.
 - read_capped(): an aiohttp response's body, refused past a limit (counted
   after decompression).
 
@@ -28,6 +29,8 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import ssl
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -35,6 +38,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import aiohttp
 import urllib3
+import urllib3.connection
 from aiohttp.abc import AbstractResolver
 from aiohttp.resolver import DefaultResolver
 from yarl import URL
@@ -202,6 +206,9 @@ def get_page(url: str, headers: Optional[dict] = None, timeout: float = 10.0,
              max_bytes: int = PAGE_MAX_BYTES) -> Page:
     """GET a page from the public internet: at most `max_bytes` of its body
     (the rest is ignored), `timeout` seconds in all, redirects checked again.
+    At the deadline the connection is cut (_Cutoff), mid-handshake or mid-header
+    too, so a server that sends a byte at a time can't hold the thread: a body
+    cut short is returned as far as it came, anything earlier raises TimeoutError.
     Raises BlockedAddress, or OSError / urllib3 errors when it can't be fetched."""
     deadline = time.monotonic() + timeout
     for _ in range(MAX_REDIRECTS + 1):
@@ -214,43 +221,110 @@ def get_page(url: str, headers: Optional[dict] = None, timeout: float = 10.0,
         send = {**(headers or {}),
                 "Host": name if parts.port in (None, 443 if https else 80) else f"{name}:{port}"}
         path = urlunsplit(("", "", parts.path or "/", parts.query, ""))
-        pool, response = _open(addresses, port, https, host, path, send, deadline)
+        sock = _connect(addresses, port, host, deadline)
+        cutoff = _Cutoff(sock, deadline)
+        conn = None
         try:
+            try:
+                if https:
+                    # TLS checks the certificate against the host name (SNI too).
+                    sock = _tls_context().wrap_socket(sock, server_hostname=host,
+                                                      do_handshake_on_connect=False)
+                    cutoff.watch(sock)
+                    sock.do_handshake()
+                conn = urllib3.connection.HTTPConnection(host, port, timeout=_left(deadline))
+                conn.sock = sock
+                conn.request("GET", path, headers=send, preload_content=False)
+                response = conn.getresponse()
+            except Exception as exc:
+                if cutoff.fired:
+                    raise TimeoutError(f"{host} didn't answer within {timeout:g} s") from exc
+                raise
             location = response.headers.get("location")
             if response.status in (301, 302, 303, 307, 308) and location:
                 url = urljoin(url, location)
                 continue
             body = bytearray()
-            for chunk in response.stream(_CHUNK, decode_content=True):
-                body += chunk
-                if len(body) >= max_bytes or time.monotonic() > deadline:
-                    break
+            try:
+                for chunk in response.stream(_CHUNK, decode_content=True):
+                    body += chunk
+                    if len(body) >= max_bytes:
+                        break
+            except Exception:
+                if not cutoff.fired:
+                    raise
             return Page(url=url, status=response.status, headers=response.headers,
                         text=_decode(bytes(body[:max_bytes]), response.headers.get("content-type", "")))
         finally:
-            response.release_conn()
-            pool.close()
+            cutoff.stop()
+            (conn or sock).close()
     raise OSError(f"more than {MAX_REDIRECTS} redirects")
 
 
-def _open(addresses: list[str], port: int, https: bool, host: str, path: str,
-          headers: dict, deadline: float):
-    """(pool, response) from the first of up to 3 checked addresses that connects.
-    TLS still checks the certificate against the host name (SNI too)."""
+def _left(deadline: float) -> float:
+    return max(0.5, deadline - time.monotonic())
+
+
+def _connect(addresses: list[str], port: int, host: str, deadline: float) -> socket.socket:
+    """A TCP connection to the first of up to 3 checked addresses that accepts."""
     last: Optional[Exception] = None
     for address in addresses[:3]:
-        remaining = max(0.5, deadline - time.monotonic())
-        timeout = urllib3.Timeout(connect=min(5.0, remaining), read=remaining)
-        if https:
-            pool = urllib3.HTTPSConnectionPool(address, port, maxsize=1, retries=False, timeout=timeout,
-                                               server_hostname=host, assert_hostname=host)
-        else:
-            pool = urllib3.HTTPConnectionPool(address, port, maxsize=1, retries=False, timeout=timeout)
         try:
-            response = pool.urlopen("GET", path, headers=headers, redirect=False, retries=False,
-                                    preload_content=False, assert_same_host=False)
-            return pool, response
-        except (urllib3.exceptions.NewConnectionError, urllib3.exceptions.ConnectTimeoutError) as exc:
+            sock = socket.create_connection((address, port), timeout=min(5.0, _left(deadline)))
+        except OSError as exc:
             last = exc
-            pool.close()
+            continue
+        sock.settimeout(_left(deadline))  # each read; _Cutoff limits the total
+        return sock
     raise last if last else OSError(f"couldn't connect to {host}")
+
+
+_tls: Optional[ssl.SSLContext] = None
+
+
+def _tls_context() -> ssl.SSLContext:
+    """Certificates and host names checked, the system's trusted CAs."""
+    global _tls
+    if _tls is None:
+        _tls = ssl.create_default_context()
+    return _tls
+
+
+class _Cutoff:
+    """Shuts a connection down at the deadline, from a timer thread: a read
+    blocked on it (TLS handshake, headers, body) then ends with an error, and
+    `fired` says why. watch() follows the socket when TLS wraps it; stop() before
+    closing, after which the timer touches nothing."""
+
+    def __init__(self, sock: socket.socket, deadline: float):
+        self.fired = False
+        self._sock: Optional[socket.socket] = sock
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self) -> None:
+        with self._lock:
+            self.fired = True
+            self._cut()
+
+    def _cut(self) -> None:
+        if self._sock is not None:
+            try:
+                # socket.socket's own shutdown, not SSLSocket's (which also
+                # drops its TLS state while another thread may be reading).
+                socket.socket.shutdown(self._sock, socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def watch(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sock = sock
+            if self.fired:
+                self._cut()
+
+    def stop(self) -> None:
+        self._timer.cancel()
+        with self._lock:
+            self._sock = None

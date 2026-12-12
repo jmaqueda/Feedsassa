@@ -9,6 +9,19 @@ from db.repositories.base import BaseRepository
 from db.models import Feed, PostedEntry
 
 
+class FeedLimitReached(Exception):
+    """create_feed refused: the server already has `count` feeds."""
+
+    def __init__(self, count: int):
+        super().__init__(f"the server has {count} feeds")
+        self.count = count
+
+
+# Held while counting a server's feeds and adding one, here and in the web
+# panel's create route, so adds at the same moment can't pass the limit together.
+LOCK_GUILD_ROW = "SELECT 1 FROM guilds WHERE id = $1 FOR NO KEY UPDATE"
+
+
 class FeedRepository(BaseRepository):
     """Repository for RSS feed database operations."""
 
@@ -43,28 +56,38 @@ class FeedRepository(BaseRepository):
         """How many feeds a guild has, enabled or not."""
         return await self.count("feeds", "guild_id = $1", guild_id)
 
-    async def create_feed(self, guild_id: int, feed_data: Dict[str, Any]) -> Feed:
-        """Create a new feed."""
+    async def create_feed(self, guild_id: int, feed_data: Dict[str, Any],
+                          max_feeds: Optional[int] = None) -> Feed:
+        """Create a new feed. With `max_feeds`: FeedLimitReached when the server
+        already has that many (enabled or not), counted under LOCK_GUILD_ROW in
+        the same transaction as the insert."""
         embed_template = feed_data.get('embed_template')
         if embed_template and not isinstance(embed_template, str):
             embed_template = json.dumps(embed_template)
 
-        row = await self.fetchrow(
-            """INSERT INTO feeds
-               (guild_id, name, feed_url, channel_id,
-                avatar_url, color, max_items, crosspost, embed_template)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-               RETURNING *""",
-            guild_id,
-            feed_data['name'],
-            feed_data['feed_url'],
-            feed_data['channel_id'],
-            feed_data.get('avatar_url'),
-            feed_data.get('color'),
-            feed_data.get('max_items', 3),
-            feed_data.get('crosspost', False),
-            embed_template
-        )
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                if max_feeds is not None:
+                    await conn.execute(LOCK_GUILD_ROW, guild_id)
+                    count = await conn.fetchval("SELECT count(*) FROM feeds WHERE guild_id = $1", guild_id)
+                    if count >= max_feeds:
+                        raise FeedLimitReached(count)
+                row = await conn.fetchrow(
+                    """INSERT INTO feeds
+                       (guild_id, name, feed_url, channel_id,
+                        avatar_url, color, max_items, crosspost, embed_template)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                       RETURNING *""",
+                    guild_id,
+                    feed_data['name'],
+                    feed_data['feed_url'],
+                    feed_data['channel_id'],
+                    feed_data.get('avatar_url'),
+                    feed_data.get('color'),
+                    feed_data.get('max_items', 3),
+                    feed_data.get('crosspost', False),
+                    embed_template
+                )
         return Feed.from_record(row)
 
     async def update_feed(self, feed_id: int, **kwargs) -> Optional[Feed]:
