@@ -258,9 +258,17 @@ out of the built image (`docker create`, then `docker cp`).
 - **Feed text can't add links to a card**: the title loses `[`, `]`, `<`, `>`
   (`feeds_cv2._strip_emoji`); the entry URL in the title link is http(s) only,
   with brackets, quotes, backslashes and spaces percent-encoded
-  (`feeds_cv2._link_url`; the Open button gets it as it is), and the author
-  line loses `[`, `]`, `<`, `>` and line breaks (`_plain_line`). Descriptions
-  lose Markdown links (`_clean_description`).
+  (`feeds_cv2._link_url`), and the author line loses `[`, `]`, `<`, `>` and
+  line breaks (`_plain_line`). Descriptions lose Markdown links
+  (`_clean_description`).
+- **Entry links Discord accepts**: Discord refuses a whole message over one
+  badly formed URL (a link button's, an embed's), so an entry linking
+  "…/a b" was never posted. `feeds_rss.link_for_discord` percent-encodes
+  spaces, quotes, angle brackets, non-ASCII letters and bare `%` in the path,
+  query and fragment (the host and existing escapes stay; running it twice
+  changes nothing). It's applied to a classic embed's `url` in `_create_embed`
+  and to the card's Open button and title link (`build_entry_view`, so the
+  /feeds preview gets it too).
 - **The panel never fetches internal addresses**: `/api/validate/feed-url`
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
@@ -427,7 +435,8 @@ requests without it, so it checks the panel sends it), `test_net_guard.py`
 (private addresses refused, redirects included, the same answer for open
 and closed ports, size limits and gzip bombs, article pages and their time
 limit against servers that send a byte at a time; feed cards allow no
-mentions, and a title, URL or author can't add a link), `test_setup_env.py`
+mentions, a title, URL or author can't add a link, and entry links are
+encoded so Discord accepts them), `test_setup_env.py`
 (the setup script's existing-.env step adds a generated BOT_API_SECRET and
 changes nothing else; sources the script with a stand-in `sudo`),
 `test_legal.py`

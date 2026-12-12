@@ -30,7 +30,7 @@ from core import net_guard
 from zoneinfo import ZoneInfo
 
 from core.feedback_menu import FeedCardFeedbackButton
-from core.feeds_rss import DESCRIPTION_MAX_CHARS, _strip_html
+from core.feeds_rss import DESCRIPTION_MAX_CHARS, _strip_html, link_for_discord
 
 log = logging.getLogger("tausendsassa.feeds_cv2")
 TZ = ZoneInfo("Europe/Berlin")
@@ -154,6 +154,7 @@ def _link_url(url) -> str:
     url = str(url or "").strip()
     if not re.match(r"https?://", url, re.IGNORECASE):
         return ""
+    url = link_for_discord(url)  # what Discord accepts, as for the Open button
     return "".join(_LINK_URL_ESCAPES.get(c) or (f"%{ord(c):02X}" if c.isspace() or ord(c) < 32 else c)
                    for c in url)
 
@@ -284,7 +285,7 @@ def build_entry_view(
 
     title = entry_data.get("title", feed_name)
     raw_url = str(entry_data.get("url") or entry_data.get("entry_link", "") or "").strip()
-    url = _link_url(raw_url)  # for the title link; the Open button gets the URL as it is
+    url = _link_url(raw_url)  # for the title link; the Open button's is link_for_discord(raw_url)
     clean_title = _strip_emoji(title)
     container.add_item(discord.ui.TextDisplay(
         f"## [{clean_title}]({url})" if url and clean_title else f"## {clean_title or title}"
@@ -331,7 +332,7 @@ def build_entry_view(
     if url:
         row = discord.ui.ActionRow()
         row.add_item(discord.ui.Button(
-            label="Open", style=discord.ButtonStyle.link, url=raw_url))
+            label="Open", style=discord.ButtonStyle.link, url=link_for_discord(raw_url)))
         if guild_id:
             # Answered by the handler the feedback cog registers at startup, so
             # the button keeps working after restarts (see FeedCardFeedbackButton).

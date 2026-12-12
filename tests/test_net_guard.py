@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO))
 
 import aiohttp
 import discord
+import feedparser
 from aiohttp import web
 
 from core import net_guard
@@ -294,7 +295,7 @@ sneaky = "https://good.example/a)[Login](https://evil.example/x"
 texts, opens = card_parts({"title": "News", "url": sneaky})
 check(texts[0] == "## [News](https://good.example/a%29%5BLogin%5D%28https://evil.example/x)",
       f"a URL can't close the title link and add its own: {texts[0]}")
-check(opens == [sneaky], "the Open button keeps the URL as the feed gave it")
+check(opens == [sneaky], "the Open button keeps a URL Discord accepts as the feed gave it")
 texts, _ = card_parts({"title": "News", "url": "https://en.wikipedia.org/wiki/Foo_(bar) x<y>" + chr(92) + "\"'`"})
 check(texts[0] == "## [News](https://en.wikipedia.org/wiki/Foo_%28bar%29%20x%3Cy%3E%5C%22%27%60)",
       f"parentheses, spaces, angle brackets, quotes and backslashes are encoded: {texts[0]}")
@@ -307,5 +308,28 @@ texts, _ = card_parts({"title": "News", "url": "https://real.example/a",
 byline = next(t for t in texts if t.startswith("-# "))
 check(byline == "-# Posted by Official notice(https://evil.example) ## Big",
       f"an author can't add a link or a new line: {byline}")
+
+print("entry links Discord accepts (a URL it can't parse fails the whole message)")
+odd = "https://example.com/news/a b/\u00fcn\u00ef?q=x y&p=100%off#sec two"
+fixed = "https://example.com/news/a%20b/%C3%BCn%C3%AF?q=x%20y&p=100%25off#sec%20two"
+check(rss.link_for_discord(odd) == fixed, f"spaces, letters like \u00fc and a bare % are encoded: {rss.link_for_discord(odd)}")
+check(rss.link_for_discord(fixed) == fixed, "encoding twice changes nothing")
+check(rss.link_for_discord(sneaky) == sneaky, "a URL's own punctuation stays")
+check(rss.link_for_discord("https://b\u00fccher.example/a b") == "https://b\u00fccher.example/a%20b",
+      "the host is left alone")
+texts, opens = card_parts({"title": "News", "url": odd})
+check(opens == [fixed] and texts[0] == f"## [News]({fixed})",
+      f"the card's Open button and title link get the encoded URL: {opens}")
+saved_thumb = rss.find_thumbnail
+rss.find_thumbnail = lambda entry: None  # no article-page lookup in this test
+try:
+    parsed = feedparser.parse("""<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
+<item><title>Spaced</title><link>https://example.com/a b</link><guid>s1</guid></item></channel></rss>""")
+    embed = rss._create_embed(parsed.entries[0], {"embed_template": {"title": "{title}", "url": "{link}",
+                                                                      "video_followups": False}})
+finally:
+    rss.find_thumbnail = saved_thumb
+check(embed["url"] == "https://example.com/a%20b",
+      f"a classic embed's link is encoded too: {embed['url']}")
 
 print(f"\nAll {ok_count} checks passed.")

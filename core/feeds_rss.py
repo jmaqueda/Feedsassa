@@ -7,6 +7,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Any, Optional
 from zoneinfo import ZoneInfo
 import re
+from urllib.parse import quote, urlsplit, urlunsplit
 import hashlib
 import json
 import asyncio
@@ -27,6 +28,25 @@ TZ = ZoneInfo("Europe/Berlin")
 # Card and embed descriptions are cut to this many characters (at a word),
 # here for posts and in feeds_cv2 for the /feeds preview.
 DESCRIPTION_MAX_CHARS = 500
+
+# A URL's own punctuation, and existing %XX escapes, stay as they are.
+_URL_SAFE = ":/?#[]@!$&'()*+,;=%~"
+_BARE_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+def link_for_discord(url) -> str:
+    """An entry URL Discord accepts as a link (a card's Open button, a classic
+    embed's title link): spaces, quotes, angle brackets, non-ASCII letters and
+    other characters a URL can't hold are percent-encoded in its path, query
+    and fragment; the host is left alone. Discord refuses a whole message over
+    one badly formed URL, so an entry linking "…/a b" was never posted. Running
+    it twice changes nothing."""
+    url = str(url or "").strip()
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return url
+    rest = urlunsplit(("", "", parts.path, parts.query, parts.fragment))
+    return f"{parts.scheme}://{parts.netloc}" + quote(_BARE_PERCENT.sub("%25", rest), safe=_URL_SAFE)
 # New entries older than this are skipped (RSS_MAX_POST_AGE_SECONDS, default 1 day).
 MAX_AGE = timedelta(seconds=config.max_post_age_seconds)
 
@@ -462,6 +482,8 @@ def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
         desc = desc[:DESCRIPTION_MAX_CHARS].rsplit(' ', 1)[0] + "[...]"
 
     embed["description"] = desc
+    if embed.get("url"):
+        embed["url"] = link_for_discord(embed["url"])
     embed["_raw_description"] = raw_desc  # kept for video/GIF URL detection
 
     img = embed.get("image", {}) or {}
