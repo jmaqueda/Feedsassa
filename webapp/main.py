@@ -246,8 +246,8 @@ def _parse_color(value: Optional[str]) -> Optional[int]:
 def _back_with_notice(request: Request, guild_id: int, text: str, kind: str = "error",
                       anchor: str = "") -> RedirectResponse:
     """Back to the server page (optionally a card: "#settings"), showing text once
-    as an error or success notice."""
-    request.session["flash"] = {"type": kind, "text": text}
+    as an error or success notice: in that card, else at the top of the page."""
+    request.session["flash"] = {"type": kind, "text": text, "card": anchor.lstrip("#")}
     return RedirectResponse(f"/guild/{guild_id}{anchor}", status_code=303)
 
 

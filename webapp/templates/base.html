@@ -7,7 +7,9 @@
   <link rel="icon" type="image/png" href="/static/favicon.png" />
   <link rel="stylesheet" href="/static/tailwind.css?v={{ tailwind_version }}" />
   <style>
-    html { color-scheme: dark; }
+    /* scroll-padding: links to a card (#feedback, #settings) stop below the
+       top bar (53px), not under it. */
+    html { color-scheme: dark; scroll-padding-top: 72px; }
 
     body {
       margin: 0;
@@ -42,28 +44,31 @@
                  border: 1px solid color-mix(in srgb, var(--color-warn-fill, #fab219) 30%, transparent); }
   </style>
 </head>
-<body class="h-full min-h-screen bg-bg">
+{# No h-full here: the bar below sticks only as far as the body reaches. #}
+<body class="min-h-screen bg-bg">
 
 {% if user is defined and user %}
-<nav class="border-b border-border px-6 py-3 flex items-center justify-between sticky top-0 z-20 backdrop-blur-md"
+{# Phones have no room for "Admin Panel", the Owner badge and the name (which
+   screen readers still get). #}
+<nav class="border-b border-border px-4 sm:px-6 py-3 flex items-center justify-between gap-4 whitespace-nowrap sticky top-0 z-20 backdrop-blur-md"
      style="background: color-mix(in srgb, var(--color-surface, #1a1a19) 82%, transparent);">
-  <div class="flex items-center gap-3">
+  <div class="flex items-center gap-3 shrink-0">
     <img src="/static/favicon.png" alt="" class="w-6 h-6 rounded-md" />
     <span class="text-white font-semibold text-[15px] tracking-[-0.01em]">Feedsassa</span>
-    <span class="text-muted text-[13px] font-normal">Admin Panel</span>
+    <span class="hidden sm:inline text-muted text-[13px] font-normal">Admin Panel</span>
   </div>
-  <div class="flex items-center gap-4">
+  <div class="flex items-center gap-3 sm:gap-4 min-w-0">
     {% if guild is defined %}
-    <a href="/guilds" class="text-[13px] text-muted hover:text-text-2 transition-colors">← Server list</a>
+    <a href="/guilds" class="shrink-0 text-[13px] text-muted hover:text-text-2 transition-colors">← Server list</a>
     {% endif %}
-    <div class="flex items-center gap-2">
-      <img src="{{ user_avatar_url(user.id, user.avatar) }}" class="w-7 h-7 rounded-full" alt="" />
-      <span class="text-[13px] text-text-2">{{ user.username }}</span>
+    <div class="flex items-center gap-2 min-w-0">
+      <img src="{{ user_avatar_url(user.id, user.avatar) }}" class="w-7 h-7 rounded-full shrink-0" alt="" />
+      <span class="sr-only sm:not-sr-only sm:truncate text-[13px] text-text-2">{{ user.username }}</span>
       {% if user.is_owner %}
-      <span class="text-xs px-1.5 py-0.5 rounded-md bg-discord/15 text-discord border border-discord/25">Owner</span>
+      <span class="hidden sm:inline shrink-0 text-xs px-1.5 py-0.5 rounded-md bg-discord/15 text-discord border border-discord/25">Owner</span>
       {% endif %}
     </div>
-    <a href="/logout" class="text-[13px] text-muted hover:text-bad transition-colors">Logout</a>
+    <a href="/logout" class="shrink-0 text-[13px] text-muted hover:text-bad transition-colors">Logout</a>
   </div>
 </nav>
 {% endif %}

@@ -304,6 +304,27 @@ try:
         c.post(f"/guild/{GID}/feedback/{fb}/status", data={"status": "in_progress"}, follow_redirects=False)
         check(run("SELECT status FROM feedback WHERE id=$1", fb, fetch=True)[0][0] == "in_progress",
               "a real status is saved")
+
+        def notice_in(text):
+            """The card (or 'top') holding the page's only notice."""
+            assert text.count('id="flash"') == 1, text.count('id="flash"')
+            at = text.index('id="flash"')
+            before = [(text.index(f'id="{card}"'), card) for card in ("tab-bar", "feedback", "log", "settings")]
+            return max([(pos, card) for pos, card in before if pos < at], default=(0, "top"))[1]
+
+        r = c.post(f"/guild/{GID}/feedback/{fb}/dm", data={"message": "hello"}, follow_redirects=True)
+        check("DM sent to the feedback sender." in r.text and notice_in(r.text) == "feedback",
+              "a DM reply's result shows in the Feedback card, where the page jumps to")
+        check('id="flash"' not in c.get(f"/guild/{GID}").text, "once")
+        r = c.post(f"/guild/{GID}/monitor-channel", data={"channel_id": "999"}, follow_redirects=True)
+        check(notice_in(r.text) == "settings", "a refused alerts channel shows in the Server Settings card")
+        r = c.post(f"/guild/{GID}/feeds", data=form("Bad", feed_url="ftp://x"), follow_redirects=True)
+        check(notice_in(r.text) == "top", "a refused feed shows at the top of the page")
+        source = (REPO / "webapp" / "main.py").read_text(encoding="utf-8")
+        template = (REPO / "webapp" / "templates" / "dashboard.html").read_text(encoding="utf-8")
+        cards = set(re.findall(r'anchor="#([\w-]+)"', source))
+        check(cards and all(f"notice('{card}')" in template and f'id="{card}"' in template for card in cards),
+              "every card a notice can jump to shows it: %s" % sorted(cards))
         real_owner = m.BOT_OWNER_ID
         try:
             m.BOT_OWNER_ID = 42
