@@ -1061,8 +1061,9 @@ class FeedCog(commands.Cog):
                         # p+u == 0 would count toward poll_loop's feed auto-delete.
                         updates_made += 1
                     continue
-                # Collect images: Reddit gallery (JSON API) or Bluesky post images
-                gallery_images = None
+                # Collect images: found with the entry (ITAD bundles), Reddit
+                # gallery (JSON API) or Bluesky post images
+                gallery_images = (e.get("_gallery_images") or [])[:feeds_cv2.MAX_MEDIA_ITEMS] or None
                 attach_files = None
                 if entry_link:
                     if "reddit.com" in entry_link:

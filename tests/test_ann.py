@@ -243,6 +243,17 @@ async def test_post_cv2():
         check(files == [] and gallery_media(kw["view"]) == ["https://i.redd.it/abc.jpg"], "other feeds still hotlink")
 
         hook.calls.clear()
+        banners = [f"https://assets.isthereanydeal.com/{i}/banner600.jpg?t=1" for i in range(12)]
+        e = entry(image={"url": banners[0]}, _gallery_images=banners[:7])
+        await FeedsCog._post_cv2(stub, 1, cfg, channel, [e])
+        kind, kw, files = hook.calls[-1]
+        check(files == [] and gallery_media(kw["view"]) == banners[:7], "a bundle's banners all go in the card")
+        e = entry(image={"url": banners[0]}, _gallery_images=banners)
+        posts, _ = await FeedsCog._post_cv2(stub, 1, cfg, channel, [e])
+        kind, kw, files = hook.calls[-1]
+        check(posts == 1 and gallery_media(kw["view"]) == banners[:10], "the first 10, Discord's limit for one gallery")
+
+        hook.calls.clear()
         await FeedsCog._post_cv2(stub, 1, cfg, channel, [entry(is_update=True, message_info=(555, 42))])
         kind, kw, files = hook.calls[-1]
         check(kind == "edit" and files == [("feed_image.jpg", JPEG)], "edits re-attach the image")

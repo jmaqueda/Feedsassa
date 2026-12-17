@@ -17,7 +17,7 @@ import feedparser
 import aiohttp
 
 from core import net_guard
-from core.feeds_thumbnails import find_thumbnail
+from core.feeds_thumbnails import find_gallery, find_thumbnail
 from core.feeds_video import FOLLOWUPS_KEY, find_entry_video, followups_on, is_youtube_feed
 from core.config import config
 
@@ -460,7 +460,8 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
 def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Create embed from entry and feed config"""
     published = _entry_published(entry) or datetime.now(timezone.utc)
-    thumb = find_thumbnail(entry)
+    gallery = find_gallery(entry)
+    thumb = gallery[0] if gallery else find_thumbnail(entry)
     tpl = feed_cfg.get("embed_template", {})
     embed = _render_template(tpl, entry, thumb, published)
     if not embed.get("title"):
@@ -505,6 +506,11 @@ def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
                 # send the dict as-is via Embed.from_dict; Discord accepts and ignores
                 # an empty image (verified live), so this only keeps the payload clean.
                 embed.pop("image", None)
+
+    # All the pictures for a CV2 card; a legacy embed shows the first. Not when
+    # the feed's template sets an image of its own.
+    if gallery and (embed.get("image") or {}).get("url") == thumb:
+        embed["_gallery_images"] = gallery
 
     # Propagate author for "Posted by u/..." display. Kept under a private
     # key: a bare string in embed["author"] is serialized as-is on the legacy

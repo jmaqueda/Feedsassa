@@ -1,6 +1,7 @@
 # core/thumbnails.py
 from html import unescape
 from typing import Any, Optional
+import json
 import requests
 import re
 from urllib.parse import urljoin, urlparse
@@ -110,27 +111,35 @@ def _get_page(url: str, headers: Optional[dict] = None, timeout: Optional[float]
     return net_guard.get_page(url, headers=headers, timeout=timeout or 10)
 
 
+def _fetch_html(url: str) -> Optional[str]:
+    """The page's HTML, or None if it isn't HTML. Raises if the request fails."""
+    # Set reasonable timeout and headers
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (compatible; RSS Bot/1.0; +https://example.com/bot)'
+    }
+    response = _get_page(url, headers=headers, timeout=10)
+    response.raise_for_status()
+
+    # Only process HTML content
+    content_type = response.headers.get('content-type', '').lower()
+    if 'text/html' not in content_type:
+        return None
+
+    html = response.text
+    # Same page, no extra request: note any embedded YouTube video for the post.
+    remember_page_video(url, html)
+    return html
+
+
 def _fetch_og_image_from_url(url: str) -> Optional[str]:
     """
     Fetch the URL and try to extract OpenGraph image meta tag.
     Returns the first og:image URL found, or None.
     """
     try:
-        # Set reasonable timeout and headers
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (compatible; RSS Bot/1.0; +https://example.com/bot)'
-        }
-        response = _get_page(url, headers=headers, timeout=10)
-        response.raise_for_status()
-        
-        # Only process HTML content
-        content_type = response.headers.get('content-type', '').lower()
-        if 'text/html' not in content_type:
+        html = _fetch_html(url)
+        if html is None:
             return None
-            
-        html = response.text
-        # Same page, no extra request: note any embedded YouTube video for the post.
-        remember_page_video(url, html)
 
         # Try both variants of og:image meta tag
         match = _OG_IMAGE_REGEX.search(html)
@@ -183,6 +192,53 @@ def _linked_page_image(entry: Any, entry_url: str) -> Optional[str]:
             if m:
                 return _fetch_og_image_from_url(m.group(0))
     return None
+
+
+# IsThereAnyDeal bundles: every /bundles/<id>/ page has the same "Bundles"
+# og:image too, but a bundle has many games, and the page's own data
+# (`var page = ["Bundle", {...}];`) lists each one with its banners.
+_ITAD_BUNDLE_RE = re.compile(r'https?://(?:www\.)?isthereanydeal\.com/bundles/\d+', re.IGNORECASE)
+_ITAD_PAGE_DATA_RE = re.compile(r'\bvar page\s*=\s*')
+_ITAD_BANNERS = ("banner600", "banner400", "banner300")  # best first; some games lack the largest
+
+
+def _bundle_banners(html: str) -> list[str]:
+    """The banner of each game on an ITAD bundle page, in the page's order.
+
+    Adult games are left out, and an adult bundle gives none: the site hides
+    those pictures itself, and the feed's channel may be open to everyone.
+    Only an explicit "mature": false counts as safe.
+    """
+    start = _ITAD_PAGE_DATA_RE.search(html)
+    if not start:
+        return []
+    page, _ = json.JSONDecoder().raw_decode(html, start.end())
+    bundle = page[1]["liveData"]
+    if bundle.get("mature") is not False:
+        return []
+    banners: list[str] = []
+    for tier in bundle["tiers"]:
+        for game in tier["games"]:
+            if game.get("mature") is not False:
+                continue
+            assets = game.get("assets") or {}  # an empty list for a game without pictures
+            url = next((assets[size] for size in _ITAD_BANNERS if size in assets), None)
+            if url and url.startswith("https://") and url not in banners:
+                banners.append(url)
+    return banners
+
+
+def find_gallery(entry: Any) -> list[str]:
+    """Every picture for an entry that is about several things at once (ITAD
+    bundles), else []. With [] the card shows find_thumbnail's single image."""
+    entry_url = entry.get('link') or entry.get('url') or ""
+    if not _ITAD_BUNDLE_RE.match(entry_url):
+        return []
+    try:
+        return _bundle_banners(_fetch_html(entry_url) or "")
+    except Exception as e:  # page down, or its data laid out differently
+        print(f"Warning: No game banners from {entry_url}: {e!r}")
+        return []
 
 
 def find_thumbnail(entry: Any) -> Optional[str]:

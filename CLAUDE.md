@@ -372,6 +372,11 @@ to the bot user if webhooks are denied.
   og:image, so the image comes from the game's ITAD page that the entry text
   links (`feeds_thumbnails._LINKED_IMAGE_PAGES`; add other such sites there).
   The deals feed links the game page itself and needs nothing.
+- **IsThereAnyDeal bundles**: the same site-wide og:image problem, but a bundle
+  has many games: `feeds_thumbnails.find_gallery` reads their banners from the
+  page's own data (`var page = [...]`) and the card shows the first 10 (a
+  legacy embed, the first). Games the page marks `mature`, and whole mature
+  bundles, never show a banner: those cards keep the site's picture.
 - **YouTube**: a bare-URL follow-up after the card (new posts only); found via
   the entry, embedded players on the article page, or the Crunchyroll stories
   API. YouTube channel feeds post the player alone. None of this with the
@@ -436,7 +441,7 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 ```
 
 `test_ann.py` (category filter, ANN images, /feeds modals), `test_cr.py`
-(placeholder og:images, IsThereAnyDeal giveaway images), `test_video.py` (YouTube/X follow-ups, posting, the
+(placeholder og:images, IsThereAnyDeal giveaway and bundle images), `test_video.py` (YouTube/X follow-ups, posting, the
 Videos setting and its /feeds button),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, deleted channels, feed alerts and owner DMs), `test_preview.py` (/feeds preview webhook), `test_post_latest.py` (Post

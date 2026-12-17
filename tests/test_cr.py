@@ -1,15 +1,17 @@
 """Crunchyroll placeholder og:image -> fall back to feed <media:thumbnail>.
 IsThereAnyDeal giveaways -> the og:image of the game page the entry links.
+IsThereAnyDeal bundles -> the banner of every game on the bundle's page.
 
 Run: DISCORD_TOKEN=x DB_PASSWORD=x python3 test_cr.py /path/to/Tausendsassa
 """
+import json
 import sys
 import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
 import feedparser
-from core import feeds_thumbnails as th
+from core import feeds_rss as rss, feeds_thumbnails as th
 
 n = 0
 
@@ -183,4 +185,86 @@ thumb = th.find_thumbnail(other_site)
 check(thumb == "https://cdn.example.com/a.jpg?w=1200&h=630",
       f"other sites linking an ITAD game page keep their own image: {thumb}")
 check(requested == ["https://news.example.com/roundup"], f"the ITAD page is not fetched: {requested}")
+
+# IsThereAnyDeal bundles: one site-wide og:image again, and many games. The
+# pictures are in the page's data, laid out like this on every bundle page.
+BUNDLE = "https://isthereanydeal.com/bundles/16938/"
+ITAD_BUNDLE_OG = "https://isthereanydeal.com/public/assets/socials/og/og_bundles.jpg"
+ALL_SIZES = ("boxart", "banner145", "banner300", "banner400", "banner600")
+
+
+def banner(game_id, size="banner600"):
+    return f"https://assets.isthereanydeal.com/{game_id}/{size}.jpg?t=1797261979"
+
+
+def game(game_id, mature=False, sizes=ALL_SIZES):
+    # A game without pictures has "assets": [] rather than {}.
+    return {"id": game_id, "slug": game_id, "title": game_id, "type": 1, "mature": mature,
+            "assets": {size: banner(game_id, size) for size in sizes} or []}
+
+
+def bundle_html(*tiers, mature=False):
+    data = ["Bundle", {"liveData": {"title": "B", "mature": mature, "byob": [],
+                                    "tiers": [{"note": None, "addon": False, "games": list(t)} for t in tiers]},
+                       "revision": None}]
+    return (f'<meta property="og:image" content="{ITAD_BUNDLE_OG}">'
+            '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+            '<script>\nvar g = {"country":"US","page":1};\nvar page = '
+            + json.dumps(data).replace("/", "\\/") + ';\n</script><script>start(page);</script>')
+
+
+def bundle_entry(link=BUNDLE):
+    feed = f"""<?xml version="1.0"?><rss version="2.0"><channel><title>Bundle feed</title><item>
+<guid>{link}</guid><title>Automated Triumph: Auto Battlers Bundle by Humble Bundle</title><link>{link}</link>
+<pubDate>Wed, 16 Dec 2026 20:49:18 +0100</pubDate>
+<description><![CDATA[<b>Tier 1</b><br /><a href="https://isthereanydeal.com/game/one/info/">One</a>]]></description>
+</item></channel></rss>"""
+    return feedparser.parse(feed).entries[0]
+
+
+def card(html, template=None):
+    serve_pages({BUNDLE: html} if html else {})
+    return rss._create_embed(bundle_entry(), {
+        "name": "Bundles", "embed_template": template or {"cv2": True, "title": "{title}", "url": "{link}",
+                                                          "image": {"url": "{thumbnail}"}}})
+
+
+print("IsThereAnyDeal bundles take every game's banner")
+e = card(bundle_html([game("one"), game("two")], [game("three")]))
+check(e["_gallery_images"] == [banner("one"), banner("two"), banner("three")],
+      f"all tiers, in the page's order: {e.get('_gallery_images')}")
+check(e["image"] == {"url": banner("one")}, "a legacy embed gets the first game's banner")
+check(requested == [BUNDLE], f"one request: {requested}")
+
+e = card(bundle_html([game("one", sizes=ALL_SIZES[:4]), game("two", sizes=()), game("three"), game("three")]))
+check(e["_gallery_images"] == [banner("one", "banner400"), banner("three")],
+      f"next size down if there's no banner600, no picture skipped, no repeats: {e.get('_gallery_images')}")
+
+e = card(bundle_html([game("one"), game("adult", mature=True)]))
+check(e["_gallery_images"] == [banner("one")], "an adult game in a normal bundle is left out")
+e = card(bundle_html([game("one"), game("adult", mature=True)], mature=True))
+check("_gallery_images" not in e and e["image"] == {"url": ITAD_BUNDLE_OG},
+      "an adult bundle shows none of its games, only the site's picture")
+unflagged = game("one")
+del unflagged["mature"]
+e = card(bundle_html([unflagged]))
+check("_gallery_images" not in e, "a game that isn't marked either way is left out")
+
+for what, html in (("no page data", bundle_html([game("one")]).replace("var page", "var other")),
+                   ("cut-off data", bundle_html([game("one")]).split('"banner600"')[0]),
+                   ("another layout", bundle_html([game("one")]).replace("liveData", "data"))):
+    e = card(html)
+    check("_gallery_images" not in e and e["image"] == {"url": ITAD_BUNDLE_OG}, f"{what}: the site's picture, as before")
+e = card(None)
+check("_gallery_images" not in e and not (e.get("image") or {}).get("url"), "page down: a card without a picture")
+
+e = card(bundle_html([game("one"), game("two")]),
+         {"cv2": True, "title": "{title}", "image": {"url": "https://example.com/mine.png"}})
+check("_gallery_images" not in e and e["image"] == {"url": "https://example.com/mine.png"},
+      "a feed with its own image in the template keeps it")
+
+serve_pages(pages)
+check(th.find_gallery(giveaway) == [] and th.find_gallery(deal) == [] and th.find_gallery(other_site) == []
+      and th.find_gallery(bundle_entry("https://example.com/bundles/1/")) == [] and requested == [],
+      "every other entry: no gallery, no request")
 print(f"\nALL PASSED ({n} checks)")
