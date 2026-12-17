@@ -10,7 +10,8 @@ when the bare URL is a message's content, so:
     with the URL (new posts only). If the entry's link IS the video (e.g.
     LiveChart headlines) the card drops its image: the player shows it.
   * entry links to an X/Twitter post           -> same, with the link rewritten
-    to FxEmbed (fixupx.com) so Discord shows full images / playable video.
+    to FxEmbed (fixupx.com) so Discord shows full images / playable video,
+    translated to English if the post isn't in English.
 
 A feed's Videos setting (/feeds button, panel checkbox) turns all of this off:
 cards only, keeping their image, and YouTube channel feeds post cards too.
@@ -61,6 +62,9 @@ _NOT_IDS = {"videoseries"}
 # posted through FxEmbed, which gives full images and playable video. Same
 # domain swap as seriaati/embed-fixer's default X fix (x.com -> fixupx.com).
 X_FIX_DOMAIN = "fixupx.com"
+# FxEmbed translates the post when the link ends in a language code, and shows
+# the original below. A post already in that language is shown unchanged.
+X_FIX_LANG = "en"
 _X_STATUS_RE = re.compile(
     r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]+)/status/(\d+)", re.IGNORECASE)
 
@@ -122,7 +126,7 @@ def youtube_in_iframes(html: str) -> Optional[str]:
 def x_fix_url(link: str) -> Optional[str]:
     """FxEmbed URL for an X/Twitter post link, else None (profiles, search, ...)."""
     m = _X_STATUS_RE.match((link or "").strip())
-    return f"https://{X_FIX_DOMAIN}/{m.group(1)}/status/{m.group(2)}" if m else None
+    return f"https://{X_FIX_DOMAIN}/{m.group(1)}/status/{m.group(2)}/{X_FIX_LANG}" if m else None
 
 
 def is_x_status(link: str) -> bool:

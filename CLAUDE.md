@@ -382,7 +382,9 @@ to the bot user if webhooks are denied.
   API. YouTube channel feeds post the player alone. None of this with the
   feed's Videos setting off (see Key invariants).
 - **X/Twitter**: links to x.com/twitter.com status get a FxEmbed follow-up
-  (`feeds_video.X_FIX_DOMAIN`), unless the Videos setting is off.
+  (`feeds_video.X_FIX_DOMAIN`), unless the Videos setting is off. The link ends
+  in `/en` (`X_FIX_LANG`): FxEmbed then translates posts in other languages to
+  English, with the original below, and shows English posts unchanged.
 - **RedGifs**: a normal card (other GIF hosts such as Imgur, Giphy and Tenor
   post the bare URL for Discord's own player).
 

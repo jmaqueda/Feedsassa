@@ -103,13 +103,13 @@ def unit_tests():
                               "_raw_description": "https://giphy.com/gifs/funny-cat-abc"}) ==
           "https://giphy.com/gifs/funny-cat-abc", "the raw description is searched too")
     print("X / FxEmbed")
-    check(fv.x_fix_url("https://x.com/i/status/2127039627433541911") == "https://fixupx.com/i/status/2127039627433541911",
+    check(fv.x_fix_url("https://x.com/i/status/2127039627433541911") == "https://fixupx.com/i/status/2127039627433541911/en",
           "x.com/i/status (LiveChart form)")
     check(fv.x_fix_url("https://x.com/07th_official/status/2126986366311616909?s=20") ==
-          "https://fixupx.com/07th_official/status/2126986366311616909", "query string dropped")
-    check(fv.x_fix_url("https://twitter.com/bclover_PR/status/123/photo/1") == "https://fixupx.com/bclover_PR/status/123",
+          "https://fixupx.com/07th_official/status/2126986366311616909/en", "query string dropped")
+    check(fv.x_fix_url("https://twitter.com/bclover_PR/status/123/photo/1") == "https://fixupx.com/bclover_PR/status/123/en",
           "twitter.com + /photo/1 suffix")
-    check(fv.x_fix_url("https://mobile.twitter.com/a/status/1") == "https://fixupx.com/a/status/1", "mobile.twitter.com")
+    check(fv.x_fix_url("https://mobile.twitter.com/a/status/1") == "https://fixupx.com/a/status/1/en", "mobile.twitter.com")
     check(fv.x_fix_url("https://x.com/LONA_animation") is None, "profile link is not a post")
     check(fv.x_fix_url("https://notx.com/a/status/1") is None, "lookalike domain ignored")
     check(fv.is_youtube_feed("https://www.youtube.com/feeds/videos.xml?channel_id=UC1"), "YouTube channel feed detected")
@@ -195,7 +195,7 @@ async def feed_tests():
           "LiveChart YouTube headline -> card + player (keeps the English headline)")
     check(not (yt_item.get("image") or {}).get("url"), "LiveChart: card image dropped, the player shows it")
     check(yt_item["title"].startswith('"Oblivion Battery" Season 2'), "LiveChart headline is the card title")
-    check(x_item["_video_url"] == "https://fixupx.com/i/status/2127039627433541911" and not x_item.get("_video_only"),
+    check(x_item["_video_url"] == "https://fixupx.com/i/status/2127039627433541911/en" and not x_item.get("_video_only"),
           "LiveChart X headline -> card + FxEmbed link")
     check(not (x_item.get("image") or {}).get("url"), "LiveChart X: card image dropped, FxEmbed shows full art")
     check(not any("x.com" in u for u in fetched), "no page fetch to x.com for the thumbnail")
@@ -332,7 +332,7 @@ async def post_tests():
     check(kinds(hook) == ["card"], "article without video: card only")
 
     hook.calls.clear()
-    fx = "https://fixupx.com/i/status/2127039627433541911"
+    fx = "https://fixupx.com/i/status/2127039627433541911/en"
     await FeedCog._post_cv2(stub, 1, cfg, ch, [entry(url="https://x.com/i/status/2127039627433541911",
                                                      entry_link="https://x.com/i/status/2127039627433541911",
                                                      image={}, _video_url=fx)])

@@ -83,6 +83,7 @@ and the bot's messages still use the original name.
   - Legacy (non-CV2) feeds posting as the bot now record why a post failed in the Log, as CV2 feeds do.
   - IsThereAnyDeal giveaway cards show the game's image instead of the site's generic Giveaways banner.
   - IsThereAnyDeal bundle cards show the banners of the bundle's games (up to 10; adult games are left out) instead of the site's generic Bundles banner.
+  - X posts in other languages come with an English translation, above the original text.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
   - `/feeds` buttons and forms no longer undo a change made in the web panel while `/feeds` was open.
   - Imgur `.gifv` links are posted as they are, not cut to `.gif`.
