@@ -87,10 +87,12 @@ and the bot's messages still use the original name.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
   - `/feeds` buttons and forms no longer undo a change made in the web panel while `/feeds` was open.
   - Imgur `.gifv` links are posted as they are, not cut to `.gif`.
+  - One entry with an invalid character code (such as `&#99999999999;`) no longer stops its whole feed from posting.
+  - Adding a Bluesky feed in `/feeds` no longer fails when Bluesky is slow to answer.
   - The panel's feed URL checker always says why a check failed (it could show an empty error).
   - The panel no longer publishes its API docs (`/docs`, `/openapi.json`), and the unused analytics (hourly counts nothing read, with a page-view counter that added a row per view) are gone.
   - Settings that did nothing are gone: the panel's Timezone, Webhook URL and Bot username fields, and `RSS_RATE_LIMIT_SECONDS`, `AUTHORIZED_USERS`, `TEST_GUILD_ID`, `RSS_MAX_RETRIES`, `RSS_BASE_RETRY_DELAY`, `MAX_CACHE_SIZE_MB`, `MAX_MEMORY_CACHE_ITEMS`, `MAX_HTTP_CONNECTIONS` and `MAX_HTTP_CONNECTIONS_PER_HOST` (you can delete them from `.env`). `RSS_MAX_POST_AGE_SECONDS` now works.
-  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs; the bot's internal API answers only the panel (`BOT_API_SECRET`), not other containers; the panel never signs logins with `.env.example`'s public placeholder key; the bot only downloads feeds, pages and images from the public internet (never your home network or its own containers), with size and time limits; feed posts can't ping @everyone, roles or members, and a feed can't slip extra links into its cards; a server can have at most 50 feeds, so no one server can make the bot fetch an unbounded number of URLs; the panel sends security headers (no inline scripts, no framing, HSTS) and moves plain-http visitors to https; both images pin their libraries, and a weekly GitHub check reports known vulnerabilities in them.
+  - Security: a feed can only post in its own server's channels; the panel re-checks with the bot that you're still an admin; the feed URL checker needs a login and won't fetch internal addresses; feed names can't run script in the panel; anonymous feedback stays anonymous in debug logs; the bot's internal API answers only the panel (`BOT_API_SECRET`), not other containers; the panel never signs logins with `.env.example`'s public placeholder key; the bot only downloads feeds, pages and images from the public internet (never your home network or its own containers), with size and time limits; no feed or page, however it's written, can keep the bot busy for hours (they're read in a single pass); feed posts can't ping @everyone, roles or members, and a feed can't slip extra links into its cards; a server can have at most 50 feeds, so no one server can make the bot fetch an unbounded number of URLs; the panel sends security headers (no inline scripts, no framing, HSTS) and moves plain-http visitors to https; both images pin their libraries, and a weekly GitHub check reports known vulnerabilities in them.
 
 ## Architecture
 
@@ -106,6 +108,9 @@ core/
   feeds_cv2.py      Components V2 card builder
   feeds_dashboard.py, feeds_add.py   /feeds dashboard and add flow
   feeds_video.py, feeds_thumbnails.py   YouTube/X follow-ups, images
+  feeds_adult.py    Adult filter: is an entry marked as adult by its site
+  html_tags.py      Reads tags from pages and feed text in one pass
+  net_guard.py      Downloads from the public internet only, with size and time limits
   feed_events.py    Web panel Log entries
   api_server.py     Internal API for the web panel (8090, not published, BOT_API_SECRET)
   bot_servers.py    The servers the bot is in, for /servers and the panel
