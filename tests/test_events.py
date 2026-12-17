@@ -571,6 +571,10 @@ async def main():
           == ["video follow-ups on"], "Videos turned on again")
     check(feed_events.describe_feed_changes(videos_off, {"embed_template": dict(videos_off["embed_template"])}) == [],
           "Videos left off is no change")
+    filter_off = {"embed_template": dict(old["embed_template"], adult_filter=False)}
+    check(feed_events.describe_feed_changes(old, filter_off) == ["adult filter off"], "adult filter turned off")
+    check(feed_events.describe_feed_changes(dict(old, **filter_off), {"embed_template": old["embed_template"]})
+          == ["adult filter on"], "adult filter turned on again")
 
     class Feed(types.SimpleNamespace):
         pass
@@ -650,6 +654,10 @@ async def main():
     r = events.rows[-1]
     check(r["kind"] == "feed_added" and r["feed_id"] == 11 and "#feed-test" in r["message"]
           and "https://new" in r["message"] and "News" in r["message"], "add recorded: %s" % r["message"])
+    await FeedCog.add_feed(stub, 1, {"name": "Open", "feed_url": "https://open", "channel_id": 2,
+                                     "embed_template": {"categories": ["News"], "adult_filter": False}}, actor=admin)
+    check(events.rows[-1]["message"].endswith("(only categories: News; adult filter off)"),
+          "an add with the adult filter off says so: %s" % events.rows[-1]["message"])
     await FeedCog.remove_feed(stub, 1, "ANN", actor=admin)
     r = events.rows[-1]
     check(r["kind"] == "feed_deleted" and r["feed_name"] == "ANN" and r["feed_id"] is None

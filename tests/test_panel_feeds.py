@@ -294,6 +294,31 @@ try:
         check(run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0] == before
               and run("SELECT feed_url FROM feeds WHERE id=$1", ids["WithCats"], fetch=True)[0][0] != "file:///x",
               "nothing was saved")
+        broken = "https://[broken/feed"
+        r = c.post(f"/guild/{GID}/feeds", data=form("Bad", feed_url=broken), follow_redirects=True)
+        check(r.status_code == 200 and "The feed URL isn&#39;t valid. Nothing was saved." in r.text,
+              "create refuses an address that can't be read, and says so")
+        r = c.post(f"/guild/{GID}/feeds/{ids['WithCats']}/update", data=form("WithCats", feed_url=broken),
+                   follow_redirects=True)
+        check(r.status_code == 200 and "The feed URL isn&#39;t valid." in r.text, "so does an edit")
+        r = c.post("/api/validate/feed-url", json={"url": broken})
+        check(r.json() == {"valid": False, "error": "That isn't a valid URL."}, "and the check under the address field")
+        reddit = "https://www.reddit.com/r/anime/new.rss"
+        r = c.post(f"/guild/{GID}/feeds", data=form("Bad", feed_url=reddit), follow_redirects=True)
+        check("Reddit ended its RSS feeds" in r.text, "create refuses a Reddit feed and says why")
+        r = c.post(f"/guild/{GID}/feeds/{ids['WithCats']}/update", data=form("WithCats", feed_url=reddit),
+                   follow_redirects=True)
+        check("Reddit ended its RSS feeds" in r.text, "so does an edit that changes the address to one")
+        check(c.post("/api/validate/feed-url", json={"url": reddit}).json()["error"].startswith("Reddit ended"),
+              "and the check under the address field")
+        check(run("SELECT count(*) FROM feeds WHERE guild_id=$1 AND (id=$2 OR name='Bad') AND feed_url LIKE '%reddit%'",
+                  GID, ids["WithCats"], fetch=True)[0][0] == 0, "nothing was saved")
+        old = run("INSERT INTO feeds (guild_id, name, feed_url, channel_id) VALUES ($1, 'OldReddit', $2, 5) RETURNING id",
+                  GID, reddit, fetch=True)[0][0]
+        c.post(f"/guild/{GID}/feeds/{old}/update", data=form("Renamed", feed_url=reddit), follow_redirects=False)
+        check(run("SELECT name FROM feeds WHERE id=$1", old, fetch=True)[0][0] == "Renamed",
+              "a Reddit feed from before can still be edited")
+        run("DELETE FROM feeds WHERE id=$1", old)
         fb = run("INSERT INTO feedback (guild_id, user_id, is_anonymous, subject, message) "
                  "VALUES ($1, 5, false, 'other', 'hi') RETURNING id", GID, fetch=True)[0][0]
         r = c.post(f"/guild/{GID}/feedback/{fb}/status", data={"status": "x" * 40, "admin_note": "n"},
@@ -559,6 +584,40 @@ try:
         create("New8")
         check("video_followups" not in (tpl("New8") or {}), "create from a form without the field: on")
 
+        print("Adult filter: same setting as the /feeds button")
+        n_feeds = len(run("SELECT id FROM feeds", fetch=True))
+        page = c.get(f"/guild/{GID}").text
+        check(page.count('type="hidden" name="adult_filter" value="0"') == n_feeds + 1
+              and page.count('name="adult_filter" value="1" checked') == n_feeds + 1
+              and "Adult filter off" not in page,
+              "a ticked box in each of %d edit forms + the create form" % n_feeds)
+        before = tpl("WithCats")
+        save("WithCats", categories="Anime, Manga", channel_id="6", adult_filter="0")
+        check(tpl("WithCats") == dict(before, adult_filter=False), "unticked -> off, the rest kept")
+        check(events()[-1]["message"] == "Changed adult filter off.", "logged")
+        page = c.get(f"/guild/{GID}").text
+        check(page.count("🔞 Adult filter off") == 1 and page.count('name="adult_filter" value="1" checked') == n_feeds,
+              "the box shows unticked and the feed's row says so")
+        n = len(events())
+        save("WithCats", categories="Anime, Manga", channel_id="6")  # an old form without the field
+        check(tpl("WithCats").get("adult_filter") is False and len(events()) == n,
+              "a form without the field leaves it alone")
+        save("WithCats", categories="Anime, Manga", channel_id="6", video_followups="0", adult_filter="0")
+        check(tpl("WithCats") == dict(before, video_followups=False, adult_filter=False),
+              "both settings off together")
+        save("WithCats", categories="Anime, Manga", channel_id="6", video_followups=["0", "1"], adult_filter=["0", "1"])
+        check(tpl("WithCats") == before and events()[-1]["message"] == "Changed video follow-ups on; adult filter on.",
+              "both on again: the keys are removed, one entry: %s" % events()[-1]["message"])
+        create("New9", video_followups="0", adult_filter="0")
+        t9 = tpl("New9") or {}
+        check(t9.get("adult_filter") is False and t9.get("cv2") is True, "create unticked: off")
+        check(events()[-1]["message"].endswith("(video follow-ups off; adult filter off)"),
+              "in the Log entry: %s" % events()[-1]["message"])
+        create("New10", adult_filter=["0", "1"])
+        create("New11")
+        check("adult_filter" not in (tpl("New10") or {}) and "adult_filter" not in (tpl("New11") or {})
+              and "adult" not in events()[-1]["message"], "create ticked, or without the field: on")
+
         print("templates stored as a JSON scalar")
         # A JSON null, and a JSON string holding the object (the bot decodes
         # both): saves must work and store the object the bot reads.
@@ -758,6 +817,9 @@ try:
         check(m.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False
               and m.feed_videos_on({"embed_template": None}) is True
               and m.feed_videos_on({"embed_template": "not json"}) is True, "feed_videos_on")
+        check(m.feed_adult_filter_on({"embed_template": '{"adult_filter": false}'}) is False
+              and m.feed_adult_filter_on({"embed_template": None}) is True
+              and m.feed_adult_filter_on({"embed_template": "not json"}) is True, "feed_adult_filter_on")
         check(m.feed_categories({"embed_template": '{"categories": ["X", " Y "]}'}) == ["X", "Y"], "json text")
         check(m.feed_categories({"embed_template": json.dumps(json.dumps({"categories": ["Z"]}))}) == ["Z"],
               "a JSON string holding the object")

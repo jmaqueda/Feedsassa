@@ -6,13 +6,28 @@ import requests
 import re
 from urllib.parse import urljoin, urlparse
 
-from core import net_guard
-from core.feeds_video import is_x_status, remember_page_video
+from core import feeds_adult, net_guard
+from core.feeds_adult import AdultContent
+from core.feeds_video import YOUTUBE_COOKIE, is_x_status, link_video_id, remember_page_video
+from core.html_tags import attributes, tags
 
 # Regex patterns for finding images in HTML
 _IMG_REGEX = re.compile(r'<img[^>]+src=[\'"]([^\'"]+)[\'"]', re.IGNORECASE)
-_OG_IMAGE_REGEX = re.compile(r'<meta[^>]+property=[\'"]og:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', re.IGNORECASE)
-_OG_IMAGE_REGEX_ALT = re.compile(r'<meta[^>]+content=[\'"]([^\'"]+)[\'"][^>]+property=[\'"]og:image[\'"]', re.IGNORECASE)
+
+
+def _first_img(html: str) -> Optional[re.Match]:
+    """_IMG_REGEX's match in the first <img> tag with a picture (one tag at a
+    time: see core.html_tags)."""
+    return next(filter(None, map(_IMG_REGEX.match, tags(html, "img"))), None)
+
+
+def _og_content(html: str, prop: str) -> Optional[str]:
+    """What the page's first <meta property="prop"> with a content says."""
+    for attrs in map(attributes, tags(html, "meta")):
+        if (attrs.get("property") or "").lower() == prop and attrs.get("content"):
+            return attrs["content"]
+    return None
+
 
 # Site-wide placeholder og:images (e.g. Crunchyroll News, a JS single-page app,
 # serves its 96x96 favicon on every article until JS swaps in the real image).
@@ -23,14 +38,8 @@ _PLACEHOLDER_PATH_RE = re.compile(r'favicon|apple-touch-icon', re.IGNORECASE)
 
 def _og_dimension(html: str, prop: str) -> Optional[int]:
     """Value of og:image:width / og:image:height if declared, else None."""
-    for pattern in (
-        rf'<meta[^>]+property=[\'"]{prop}[\'"][^>]+content=[\'"](\d+)[\'"]',
-        rf'<meta[^>]+content=[\'"](\d+)[\'"][^>]+property=[\'"]{prop}[\'"]',
-    ):
-        m = re.search(pattern, html, re.IGNORECASE)
-        if m:
-            return int(m.group(1))
-    return None
+    value = _og_content(html, prop)
+    return int(value) if value and re.fullmatch(r"\d{1,9}", value) else None
 
 
 def _is_placeholder_og_image(html: str, img_url: str) -> bool:
@@ -68,8 +77,9 @@ def _parse_post_url(post_url: str):
         raise ValueError("Unrecognised Bluesky post URL format")
     return m.group(1), m.group(2)  # (handle_or_did, rkey)
 
-def get_image_urls(post_url: str) -> list[str]:
-    """Extract image URLs from Bluesky post"""
+def get_image_urls(post_url: str, adult_filter: bool = False) -> list[str]:
+    """Extract image URLs from Bluesky post. With adult_filter, raises
+    AdultContent if the post or its account has an adult label."""
     handle_or_did, rkey = _parse_post_url(post_url)
 
     # Resolve the handle to a DID if necessary
@@ -89,6 +99,8 @@ def get_image_urls(post_url: str) -> list[str]:
     )
     r.raise_for_status()
     thread = r.json().get("thread", {})
+    if adult_filter and (mark := feeds_adult.bluesky_mark(thread.get("post") or {})):
+        raise AdultContent(mark)
 
     # Helper to pull full-size (or thumb) image URLs
     def extract(node):
@@ -111,12 +123,15 @@ def _get_page(url: str, headers: Optional[dict] = None, timeout: Optional[float]
     return net_guard.get_page(url, headers=headers, timeout=timeout or 10)
 
 
-def _fetch_html(url: str) -> Optional[str]:
-    """The page's HTML, or None if it isn't HTML. Raises if the request fails."""
+def _fetch_html(url: str, adult_filter: bool = False) -> Optional[str]:
+    """The page's HTML, or None if it isn't HTML. Raises if the request fails,
+    and with adult_filter AdultContent if the page is marked as adult."""
     # Set reasonable timeout and headers
     headers = {
         'User-Agent': 'Mozilla/5.0 (compatible; RSS Bot/1.0; +https://example.com/bot)'
     }
+    if link_video_id(url):
+        headers.update(YOUTUBE_COOKIE)
     response = _get_page(url, headers=headers, timeout=10)
     response.raise_for_status()
 
@@ -126,28 +141,56 @@ def _fetch_html(url: str) -> Optional[str]:
         return None
 
     html = response.text
+    if adult_filter and (mark := feeds_adult.page_mark(url, html, response.headers)):
+        raise AdultContent(mark)
     # Same page, no extra request: note any embedded YouTube video for the post.
     remember_page_video(url, html)
     return html
 
 
-def _fetch_og_image_from_url(url: str) -> Optional[str]:
+# IsThereAnyDeal. Every bundle page has the same site-wide "Bundles" og:image,
+# every giveaway page the same "Giveaways" one (1200x630, so they aren't caught
+# as placeholders), but the page's own data (`var page = ["Bundle", {...}];`)
+# lists each game with its banners. Deals link the game's page, whose og:image
+# is the game's banner.
+_ITAD_LISTING_RE = re.compile(r'https?://(?:www\.)?isthereanydeal\.com/(?:bundles|giveaways)/\d+', re.IGNORECASE)
+_ITAD_GAME_RE = re.compile(r'https?://(?:www\.)?isthereanydeal\.com/game/', re.IGNORECASE)
+_ITAD_PAGE_DATA_RE = re.compile(r'\bvar page\s*=\s*')
+_ITAD_BANNERS = ("banner600", "banner400", "banner300")  # best first; some games lack the largest
+
+
+def _itad_page_data(html: str) -> dict:
+    """The data an ITAD page is built from. Raises if it isn't there."""
+    start = _ITAD_PAGE_DATA_RE.search(html)
+    if not start:
+        raise ValueError("no page data")
+    page, _ = json.JSONDecoder().raw_decode(html, start.end())
+    return page[1]
+
+
+def _itad_safe(item: dict) -> bool:
+    """Whether the adult filter lets a game, bundle or giveaway show its
+    picture. This site marks every one, so only an explicit "mature": false
+    counts."""
+    return item.get("mature") is False
+
+
+def _fetch_og_image_from_url(url: str, adult_filter: bool = False) -> Optional[str]:
     """
     Fetch the URL and try to extract OpenGraph image meta tag.
-    Returns the first og:image URL found, or None.
+    Returns the first og:image URL found, or None. With adult_filter, raises
+    AdultContent if the page is marked as adult.
     """
     try:
-        html = _fetch_html(url)
+        html = _fetch_html(url, adult_filter)
         if html is None:
             return None
+        if adult_filter and _ITAD_GAME_RE.match(url) and not _itad_safe(_itad_page_data(html)["game"]):
+            raise AdultContent("IsThereAnyDeal's mature mark")
 
-        # Try both variants of og:image meta tag
-        match = _OG_IMAGE_REGEX.search(html)
-        if not match:
-            match = _OG_IMAGE_REGEX_ALT.search(html)
-            
-        if match:
-            og_image_url = unescape(match.group(1))  # &amp; in query strings
+        og_image_url = _og_content(html, "og:image")
+        if og_image_url:
+            og_image_url = unescape(og_image_url)  # &amp; in query strings
             if _is_placeholder_og_image(html, og_image_url):
                 return None
             # Handle relative URLs
@@ -161,6 +204,8 @@ def _fetch_og_image_from_url(url: str) -> Optional[str]:
                 
             return og_image_url
             
+    except AdultContent:
+        raise
     except Exception as e:
         # Log error but don't fail completely
         print(f"Warning: Failed to fetch OpenGraph image from {url}: {e}")
@@ -168,99 +213,73 @@ def _fetch_og_image_from_url(url: str) -> Optional[str]:
     return None
 
 
-# Feeds whose entry pages all share one site-wide og:image, while the entry's
-# own text links to a page with the item's picture. IsThereAnyDeal giveaways:
-# every /giveaways/<id>/ page has the same "Giveaways" banner (1200x630, so it
-# isn't caught as a placeholder), but the entry links the game's ITAD page,
-# whose og:image is the game's banner.
-# (entry link pattern, pattern of the linked page to take the og:image from)
-_LINKED_IMAGE_PAGES = (
-    (re.compile(r'https?://(?:www\.)?isthereanydeal\.com/giveaways/', re.IGNORECASE),
-     re.compile(r'https?://(?:www\.)?isthereanydeal\.com/game/[^/\s"\'<>]+/(?:info/)?', re.IGNORECASE)),
-)
-
-
-def _linked_page_image(entry: Any, entry_url: str) -> Optional[str]:
-    """og:image of the page the entry's text links to (_LINKED_IMAGE_PAGES feeds only)."""
-    for link_re, page_re in _LINKED_IMAGE_PAGES:
-        if not link_re.match(entry_url):
-            continue
-        texts = [entry.get('summary', ''), entry.get('description', '')]
-        texts += [c.get('value', '') for c in (entry.get('content') or [])]
-        for text in texts:
-            m = page_re.search(str(text or ''))
-            if m:
-                return _fetch_og_image_from_url(m.group(0))
-    return None
-
-
-# IsThereAnyDeal bundles: every /bundles/<id>/ page has the same "Bundles"
-# og:image too, but a bundle has many games, and the page's own data
-# (`var page = ["Bundle", {...}];`) lists each one with its banners.
-_ITAD_BUNDLE_RE = re.compile(r'https?://(?:www\.)?isthereanydeal\.com/bundles/\d+', re.IGNORECASE)
-_ITAD_PAGE_DATA_RE = re.compile(r'\bvar page\s*=\s*')
-_ITAD_BANNERS = ("banner600", "banner400", "banner300")  # best first; some games lack the largest
-
-
-def _bundle_banners(html: str) -> list[str]:
-    """The banner of each game on an ITAD bundle page, in the page's order.
-
-    Adult games are left out, and an adult bundle gives none: the site hides
-    those pictures itself, and the feed's channel may be open to everyone.
-    Only an explicit "mature": false counts as safe.
-    """
-    start = _ITAD_PAGE_DATA_RE.search(html)
-    if not start:
+def _itad_banners(html: str, adult_filter: bool) -> list[str]:
+    """The banner of each game on an ITAD bundle or giveaway page, in the
+    page's order. With adult_filter, adult games are left out, and a page that
+    is adult as a whole gives none."""
+    listing = _itad_page_data(html)["liveData"]
+    if adult_filter and not _itad_safe(listing):
         return []
-    page, _ = json.JSONDecoder().raw_decode(html, start.end())
-    bundle = page[1]["liveData"]
-    if bundle.get("mature") is not False:
-        return []
+    # A giveaway lists its games directly, a bundle in price tiers.
+    games = listing["games"] if "games" in listing else [g for tier in listing["tiers"] for g in tier["games"]]
     banners: list[str] = []
-    for tier in bundle["tiers"]:
-        for game in tier["games"]:
-            if game.get("mature") is not False:
-                continue
-            assets = game.get("assets") or {}  # an empty list for a game without pictures
-            url = next((assets[size] for size in _ITAD_BANNERS if size in assets), None)
-            if url and url.startswith("https://") and url not in banners:
-                banners.append(url)
+    for game in games:
+        if adult_filter and not _itad_safe(game):
+            continue
+        assets = game.get("assets") or {}  # an empty list for a game without pictures
+        url = next((assets[size] for size in _ITAD_BANNERS if size in assets), None)
+        if url and url.startswith("https://") and url not in banners:
+            banners.append(url)
     return banners
 
 
-def find_gallery(entry: Any) -> list[str]:
-    """Every picture for an entry that is about several things at once (ITAD
-    bundles), else []. With [] the card shows find_thumbnail's single image."""
+def find_gallery(entry: Any, adult_filter: bool = False) -> list[str]:
+    """Every picture for an entry that can have several (ITAD bundles and
+    giveaways, Bluesky posts), else []. With [] the card shows
+    find_thumbnail's single image. adult_filter: see find_thumbnail."""
     entry_url = entry.get('link') or entry.get('url') or ""
-    if not _ITAD_BUNDLE_RE.match(entry_url):
+    if "bsky.app/profile" in entry_url:
+        try:
+            return get_image_urls(entry_url, adult_filter)
+        except AdultContent:
+            raise
+        except Exception as e:
+            print(f"Warning: Failed to get Bluesky images from {entry_url}: {e}")
+            return []
+    if not _ITAD_LISTING_RE.match(entry_url):
         return []
     try:
-        return _bundle_banners(_fetch_html(entry_url) or "")
+        return _itad_banners(_fetch_html(entry_url, adult_filter) or "", adult_filter)
+    except AdultContent:
+        raise
     except Exception as e:  # page down, or its data laid out differently
         print(f"Warning: No game banners from {entry_url}: {e!r}")
         return []
 
 
-def find_thumbnail(entry: Any) -> Optional[str]:
+def find_thumbnail(entry: Any, adult_filter: bool = False) -> Optional[str]:
     """
-    Try to find a thumbnail image for an RSS entry.
+    Try to find a thumbnail image for an RSS entry. With adult_filter, raises
+    AdultContent if the entry's link is marked as adult (the feed's own marks
+    are feeds_adult.entry_mark).
     Order of precedence:
-      1. OpenGraph image from the entry URL (for _LINKED_IMAGE_PAGES feeds,
-         first from the page the entry's text links to)
+      1. OpenGraph image from the entry URL
       2. media_thumbnail
       3. media_content
       4. enclosures
       5. entry.links (type=image)
       6. content[...] HTML img
       7. summary HTML img
-      8. Bluesky post images
+    Bluesky post images come from find_gallery.
     """
     # 1. OpenGraph image from entry URL (NEW - highest priority)
     # Skip OpenGraph for Bluesky posts to avoid getting profile pictures instead of post images
     entry_url = entry.get('link') or entry.get('url')
+    if adult_filter and entry_url and (mark := feeds_adult.link_mark(entry_url)):
+        raise AdultContent(mark)
     # Also skip X posts: x.com pages are JS-only, and the post is shown via FxEmbed.
     if entry_url and "bsky.app/profile" not in entry_url and not is_x_status(entry_url):
-        og_image = _linked_page_image(entry, entry_url) or _fetch_og_image_from_url(entry_url)
+        og_image = _fetch_og_image_from_url(entry_url, adult_filter)
         if og_image:
             return og_image
     
@@ -292,7 +311,7 @@ def find_thumbnail(entry: Any) -> Optional[str]:
     # 6. HTML <img> in content[]
     for c in entry.get('content', []):
         html = c.get('value', '')
-        m = _IMG_REGEX.search(html)
+        m = _first_img(html)
         if m:
             img_url = m.group(1)
             # Handle relative URLs
@@ -308,7 +327,7 @@ def find_thumbnail(entry: Any) -> Optional[str]:
 
     # 7. HTML <img> in summary
     summary = entry.get('summary', '')
-    m = _IMG_REGEX.search(summary)
+    m = _first_img(summary)
     if m:
         img_url = m.group(1)
         # Handle relative URLs
@@ -322,17 +341,4 @@ def find_thumbnail(entry: Any) -> Optional[str]:
                 img_url = urljoin(entry_url, img_url)
         return img_url
 
-    # 8. Bluesky post images
-    bsky_link = entry.get("link")
-    if bsky_link and "bsky.app/profile" in bsky_link:
-        try:
-            images = get_image_urls(bsky_link)
-            if images:
-                print(f"Debug: Found {len(images)} Bluesky images for post: {bsky_link}")
-                return images[0]
-            else:
-                print(f"Debug: No images found in Bluesky post: {bsky_link}")
-        except Exception as e:
-            print(f"Warning: Failed to get Bluesky images from {bsky_link}: {e}")
-    
     return None

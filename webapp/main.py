@@ -280,6 +280,13 @@ def feed_videos_on(feed: dict) -> bool:
     return _template_of(feed).get("video_followups") is not False
 
 
+def feed_adult_filter_on(feed: dict) -> bool:
+    """The feed's adult filter (no pictures or videos their site marks as
+    adult): embed_template["adult_filter"], absent = on. Mirrors
+    core.feeds_adult.filter_on, which the webapp can't import."""
+    return _template_of(feed).get("adult_filter") is not False
+
+
 def _checkbox(form, field: str) -> Optional[bool]:
     """A checkbox sent with a hidden "0" before it: True if ticked (its "1" is
     also sent), False if not, None if the form has no such field."""
@@ -289,6 +296,7 @@ def _checkbox(form, field: str) -> Optional[bool]:
 # Register helpers as template globals
 templates.env.globals["feed_categories"] = feed_categories
 templates.env.globals["feed_videos_on"] = feed_videos_on
+templates.env.globals["feed_adult_filter_on"] = feed_adult_filter_on
 templates.env.globals["feed_color_hex"] = feed_color_hex
 # Colour names the bot accepts, so the panel's swatch can preview them.
 templates.env.globals["color_names_json"] = json.dumps(
@@ -744,10 +752,27 @@ def _checked_channel(channel_id: str, channels: Optional[list]) -> tuple[Optiona
 def _feed_url_problem(feed_url: str) -> Optional[str]:
     """Why a feed URL can't be saved, or None. Only http(s) URLs with a host;
     the bot itself refuses addresses that aren't public (core.net_guard)."""
-    parts = urlsplit(feed_url.strip())
+    try:
+        parts = urlsplit(feed_url.strip())
+    except ValueError:  # e.g. "https://[broken/feed"
+        log.info("Feed URL refused: not a valid URL")
+        return "The feed URL isn't valid. Nothing was saved."
     if parts.scheme not in ("http", "https") or not parts.hostname:
         log.info("Feed URL refused: %r isn't an http(s) URL", feed_url[:80])
         return "The feed URL must start with http:// or https://. Nothing was saved."
+    return None
+
+
+def ended_feed_text(url: str) -> Optional[str]:
+    """Why a feed at this URL could never post, or None: Reddit ended its RSS
+    feeds. A copy of core.feeds_config.ended_feed_text (this image has no bot
+    code); tests/test_panel_template.py checks they match."""
+    try:
+        host = (urlsplit(url.strip()).hostname or "").rstrip(".")
+    except ValueError:  # not a URL; refused elsewhere
+        return None
+    if host == "reddit.com" or host.endswith(".reddit.com"):
+        return "Reddit ended its RSS feeds in November 2026, so a Reddit feed can't post anything."
     return None
 
 
@@ -794,6 +819,8 @@ def _describe_feed_changes(old: dict, new: dict, labels: dict[str, str]) -> list
                            f"{', '.join(new['categories']) or 'all'}")
     if new.get("videos") is not None and new["videos"] != feed_videos_on(dict(old)):
         changes.append("video follow-ups " + ("on" if new["videos"] else "off"))
+    if new.get("adult_filter") is not None and new["adult_filter"] != feed_adult_filter_on(dict(old)):
+        changes.append("adult filter " + ("on" if new["adult_filter"] else "off"))
     return changes
 
 
@@ -835,8 +862,13 @@ async def feed_create(
     feed_url = feed_url.strip()
     if problem := _feed_url_problem(feed_url):
         return _back_with_notice(request, guild_id, problem)
-    # Videos: on unless the form says otherwise (a form without it gets the default).
-    videos = _checkbox(await request.form(), "video_followups") is not False
+    if problem := ended_feed_text(feed_url):
+        return _back_with_notice(request, guild_id, f"{problem} Nothing was saved.")
+    # Videos and the adult filter: on unless the form says otherwise (a form
+    # without them gets the default).
+    form = await request.form()
+    videos = _checkbox(form, "video_followups") is not False
+    adult_filter = _checkbox(form, "adult_filter") is not False
     color_value = _parse_color(color) if (color or "").strip() else DEFAULT_FEED_COLOR
     if color_value is None:
         return _back_with_notice(request, guild_id, _bad_color_text(color))
@@ -852,6 +884,8 @@ async def feed_create(
         template["categories"] = cats
     if not videos:
         template["video_followups"] = False
+    if not adult_filter:
+        template["adult_filter"] = False
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute(LOCK_GUILD_ROW, guild_id)
@@ -869,7 +903,8 @@ async def feed_create(
         return _back_with_notice(request, guild_id, f"{feed_limit_text(count)} Nothing was saved.")
     labels = _channel_labels(channels)
     extras = (([f"only categories: {', '.join(cats)}"] if cats else [])
-              + ([] if videos else ["video follow-ups off"]))
+              + ([] if videos else ["video follow-ups off"])
+              + ([] if adult_filter else ["adult filter off"]))
     await _log_event(
         guild_id, "feed_added",
         f"Added the feed, posting to {labels.get(str(channel), f'channel {channel}')}: "
@@ -893,17 +928,19 @@ async def feed_update(
     feed_url = feed_url.strip()
     if problem := _feed_url_problem(feed_url):
         return _back_with_notice(request, guild_id, problem)
-    # In embed_template only the "categories" key changes here ("color" and
-    # "video_followups" below), so the rest of the template (cv2 flag, legacy
-    # embed fields) stays as the bot left it. Read from the raw form: FastAPI turns a blank
-    # optional field into None, but blank means "clear the filter" here, while
-    # a form without the field (NULL param) leaves it alone.
+    # In embed_template only the "categories" key changes here ("color",
+    # "video_followups" and "adult_filter" below), so the rest of the template
+    # (cv2 flag, legacy embed fields) stays as the bot left it. Read from the
+    # raw form: FastAPI turns a blank optional field into None, but blank means
+    # "clear the filter" here, while a form without the field (NULL param)
+    # leaves it alone.
     form = await request.form()
     cats = _parse_categories(form["categories"]) if "categories" in form else None
     cats_json = None if cats is None else json.dumps(cats)
-    # Videos checkbox: a hidden "0" plus the box's "1" when ticked (an unticked
-    # box sends nothing). A form without the field leaves the setting alone.
+    # Checkboxes: a hidden "0" plus the box's "1" when ticked (an unticked box
+    # sends nothing). A form without the field leaves the setting alone.
     videos = _checkbox(form, "video_followups")
+    adult_filter = _checkbox(form, "adult_filter")
     # Colour: same input as the /feeds Edit modal; blank keeps the current one.
     color_value = _parse_color(color)
     if (color or "").strip() and color_value is None:
@@ -915,6 +952,9 @@ async def feed_update(
             "FROM feeds WHERE id=$1 AND guild_id=$2", feed_id, guild_id)
     if not old:
         raise HTTPException(status_code=404, detail="Feed not found")
+    # Only for a new address: a feed that has one already can still be edited.
+    if feed_url != old["feed_url"] and (problem := ended_feed_text(feed_url)):
+        return _back_with_notice(request, guild_id, f"{problem} Nothing was saved.")
     channels = await _guild_channels(guild_id)
     if str(channel_id).strip() == str(old["channel_id"]):
         channel = old["channel_id"]   # unchanged: editable even if that channel is gone
@@ -924,7 +964,7 @@ async def feed_update(
             return _back_with_notice(request, guild_id, problem)
     new = {"name": name, "feed_url": feed_url, "channel_id": channel,
            "avatar_url": avatar_url or None, "color": color_value, "categories": cats,
-           "videos": videos}
+           "videos": videos, "adult_filter": adult_filter}
     async with pool.acquire() as conn:
         async with conn.transaction():
             if old["template_kind"] not in (None, "object"):
@@ -958,17 +998,19 @@ async def feed_update(
                        WHERE id=$2 AND guild_id=$3 AND embed_template IS NOT NULL""",
                     color_value, feed_id, guild_id,
                 )
-            if videos is not None:
-                # The Videos setting is a template key (absent = on), like the
+            for key, on in (("video_followups", videos), ("adult_filter", adult_filter)):
+                if on is None:
+                    continue
+                # These settings are template keys (absent = on), like the
                 # category filter; the rest of the template stays as it is.
                 await conn.execute(
                     """UPDATE feeds SET embed_template = CASE
-                           WHEN $1::boolean THEN embed_template - 'video_followups'
+                           WHEN $1::boolean THEN embed_template - $2::text
                            ELSE COALESCE(embed_template, '{}'::jsonb)
-                                || '{"video_followups": false}'::jsonb
+                                || jsonb_build_object($2::text, false)
                        END
-                       WHERE id=$2 AND guild_id=$3""",
-                    videos, feed_id, guild_id,
+                       WHERE id=$3 AND guild_id=$4""",
+                    on, key, feed_id, guild_id,
                 )
     changes = _describe_feed_changes(dict(old), new, _channel_labels(channels))
     if changes:
@@ -1126,8 +1168,13 @@ async def validate_feed_url(request: Request):
     url = (body.get("url") or "").strip()
     if not url:
         return JSONResponse({"valid": False, "error": "URL required"}, status_code=400)
+    if problem := ended_feed_text(url):
+        return JSONResponse({"valid": False, "error": problem})
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:  # e.g. "https://[broken/feed"
+        return JSONResponse({"valid": False, "error": "That isn't a valid URL."})
     addresses, problem = await _public_addresses(url)
-    host = urlsplit(url).hostname
     if problem:
         log.info("Feed URL check refused for %s: %s", host, problem)
         return JSONResponse({"valid": False, "error": problem})

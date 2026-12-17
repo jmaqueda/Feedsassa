@@ -21,7 +21,7 @@ from cogs.feeds import FeedCog
 from core import api_server
 from core import feeds_cv2
 from core import feeds_rss as rss
-from core.feeds_add import bare_name
+from core.feeds_add import bare_handle
 
 ok_count = 0
 
@@ -51,7 +51,7 @@ async def main():
     check(ch is None and "doesn't exist" in why, "missing channel is refused")
 
     print("cards use the entry's title when the template has none")
-    rss.find_thumbnail = lambda entry: None
+    rss.find_thumbnail = lambda entry, adult_filter: None
     rss.find_entry_video = lambda entry: (None, False)
     entry = feedparser.parse(
         "<rss><channel><item><title>Big &amp; <b>News</b></title><link>https://x/a</link>"
@@ -64,11 +64,9 @@ async def main():
     e = rss._create_embed(untitled, {"name": "My Feed", "embed_template": {"cv2": True}})
     check(not e.get("title"), "no entry title: nothing set, so the card falls back to the feed name")
 
-    print("subreddit and handle prefixes")
-    for given, want in [("rust", "rust"), ("r/rust", "rust"), ("/r/rust", "rust"), ("R/Rust", "Rust"),
-                        ("user123", "user123"), ("u/user123", "user123"), ("/u/user123", "user123"),
-                        ("@rustlang.bsky.social", "rustlang.bsky.social"), ("  r/python  ", "python")]:
-        check(bare_name(given) == want, "%r -> %r" % (given, bare_name(given)))
+    print("Bluesky handles")
+    for given in ("rustlang.bsky.social", "@rustlang.bsky.social", "  @rustlang.bsky.social  "):
+        check(bare_handle(given) == "rustlang.bsky.social", "%r -> %r" % (given, bare_handle(given)))
 
     print("legacy embed fallback through the bot user")
 
@@ -254,13 +252,92 @@ async def main():
             ("RSS form's Create", feeds_dashboard._AddCreateButton(types.SimpleNamespace(
                 cog=full, name="X", feed_url="https://example.com/f", channel_id=10, avatar_url=None,
                 color_hex="#3498DB"))),
-            ("Reddit/Bluesky preview's Confirm", feeds_add._PreviewConfirmButton(types.SimpleNamespace(
+            ("Bluesky preview's Confirm", feeds_add._PreviewConfirmButton(types.SimpleNamespace(
                 cog=full, channel_id=10, feed_name="X", feed_url="https://example.com/f", avatar_url=None,
-                feed_type="bluesky", preview_msg=None)))):
+                preview_msg=None)))):
         it = admin_interaction()
         await button.callback(it)
         check(not it.response.deferred and "Delete one" in says(it.response.sent[0])
               and full.bot.db.feeds.created == [], "%s: refused before anything is added" % label)
+
+    print("/feeds: adding a Bluesky account")
+    steps = []
+
+    async def slow_avatar(handle):
+        steps.append(f"looking up {handle}")
+        return "https://cdn.example.com/a.jpg"
+
+    async def defer(**kw):
+        steps.append("answered")
+
+    async def show(view=None, **kw):
+        steps.append(view)
+    real_avatar, feeds_add._fetch_avatar = feeds_add._fetch_avatar, slow_avatar
+    modal = feeds_add._BlueskyModal(limit_cog(3))
+    modal.name_field._value = "@name.bsky.social"
+    await modal.on_submit(types.SimpleNamespace(response=types.SimpleNamespace(defer=defer), edit_original_response=show))
+    feeds_add._fetch_avatar = real_avatar
+    check(steps[:2] == ["answered", "looking up name.bsky.social"],
+          "Discord gets its answer before the avatar lookup, which can take longer than it waits")
+    check(steps[2].feed_url == "https://bsky.app/profile/name.bsky.social/rss" and steps[2].feed_name == "@name.bsky.social"
+          and steps[2].avatar_url == "https://cdn.example.com/a.jpg", "then the preview screen")
+
+    print("/feeds: Reddit (its RSS feeds ended)")
+    from core.feeds_config import ended_feed_text
+    for url in ("https://www.reddit.com/r/anime/new.rss", "https://reddit.com/user/x/.rss", "http://OLD.Reddit.com/r/a.rss",
+                "https://www.reddit.com:443/r/a.rss", "https://reddit.com./r/a.rss"):
+        check("Reddit ended its RSS feeds" in (ended_feed_text(url) or ""), "ended: %s" % url)
+    for url in ("https://www.redditstatus.com/history.rss", "https://notreddit.com/feed", "https://example.com/reddit.com/feed",
+                "https://news.example/feed?site=reddit.com", "https://[broken/feed", "", "reddit"):
+        check(ended_feed_text(url) is None, "not refused: %r" % url)
+    buttons = [i.label for i in feeds_add.FeedTypeSelect(full).walk_children() if isinstance(i, discord.ui.Button)]
+    check(len(buttons) == 3 and "RSS" in buttons[0] and "Bluesky" in buttons[1] and "Back" in buttons[2],
+          "Add Feed offers RSS and Bluesky only: %s" % buttons)
+
+    def filled(modal, **values):
+        for field, value in values.items():
+            getattr(modal, field)._value = value
+        return modal
+
+    async def submit(modal):
+        it = admin_interaction()
+        it.followup = types.SimpleNamespace(send=it.response.send_message)
+        it.guild.get_channel = lambda cid: None
+        await modal.on_submit(it)
+        return it.response
+
+    form = feeds_dashboard.FeedAddLayout(limit_cog(3))
+    fields = {"name_field": "Anime", "avatar_field": "", "color_field": "3498DB"}
+    got = await submit(filled(feeds_dashboard._AddDetailsModal(form), url_field="reddit.com/r/anime/new.rss", **fields))
+    check("Reddit ended" in got.sent[0] and not form.feed_url and not got.deferred,
+          "the RSS form refuses a Reddit address, also without https://")
+    got = await submit(filled(feeds_dashboard._AddDetailsModal(form), url_field="example.com/feed", **fields))
+    check(form.feed_url == "https://example.com/feed" and not got.sent, "and takes any other")
+
+    class EditCog:
+        def __init__(self, url):
+            self.feed, self.saved, self.stats = {"name": "Old", "feed_url": url, "channel_id": 10, "embed_template": {"cv2": True}}, [], {}
+            self.bot = types.SimpleNamespace(get_guild=lambda gid: None)
+
+        async def update_feed(self, guild_id, name, updates, actor=None):
+            self.saved.append(updates)
+            return True
+
+        async def get_guild_feeds(self, guild_id):
+            return [self.feed]
+
+        async def get_feed_fresh(self, guild_id, name):
+            return self.feed
+
+    reddit = "https://www.reddit.com/r/anime/new.rss"
+    cog = EditCog("https://example.com/feed")
+    got = await submit(filled(feeds_dashboard._EditModal(cog, cog.feed), url_field=reddit, **fields))
+    check("Reddit ended" in got.sent[0] and cog.saved == [], "Edit refuses a change to a Reddit address")
+    cog = EditCog(reddit)
+    await submit(filled(feeds_dashboard._EditModal(cog, cog.feed), url_field=reddit, **fields))
+    check(len(cog.saved) == 1 and cog.saved[0]["name"] == "Anime", "a Reddit feed from before can still be renamed")
+    await submit(filled(feeds_dashboard._EditModal(cog, cog.feed), url_field="https://example.com/feed", **fields))
+    check(cog.saved[-1]["feed_url"] == "https://example.com/feed", "and moved to another address")
 
     print(f"\nALL PASSED ({ok_count} checks)")
 

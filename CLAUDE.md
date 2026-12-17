@@ -26,6 +26,8 @@ core/feeds_dashboard.py, core/feeds_add.py   /feeds dashboard, edit/categories
                        modals, add flow
 core/feeds_video.py    YouTube / X follow-up detection
 core/feeds_thumbnails.py   og:image and feed image extraction
+core/feeds_adult.py    the adult filter: is an entry marked as adult by its site
+core/html_tags.py      tags and attributes of pages and feed texts, in one pass
 core/feedback_menu.py  feedback menu + FeedCardFeedbackButton (DynamicItem)
 core/feed_events.py    web panel Log recording + change descriptions
 core/api_server.py     internal aiohttp API :8090 for the web panel: a server's
@@ -106,19 +108,36 @@ out of the built image (`docker create`, then `docker cp`).
   panel writes the column and the template's colour key.
 - **Category filter**: `embed_template.categories` (list, or comma string),
   case-insensitive, applied before `max_items`. Rebuilding a template (Edit
-  modal) must keep `cv2`, `categories` and `video_followups`; the panel changes
-  only the `categories`, `color` and `video_followups` keys in SQL.
+  modal) must keep `cv2`, `categories`, `video_followups` and `adult_filter`;
+  the panel changes only those keys (not `cv2`) and `color` in SQL.
 - **Videos setting**: `embed_template.video_followups`, absent = on, only
   `false` turns it off (`feeds_video.followups_on`; the panel's copy is
   `webapp.main.feed_videos_on`). Off: no YouTube or X follow-up, the card keeps
   its image, and YouTube channel feeds post cards instead of the player. GIF
   hosts (Imgur, Giphy, Tenor) are not affected. Set with the `/feeds` Videos
   button or the panel checkbox; Log wording "video follow-ups on/off".
+- **Adult filter**: `embed_template.adult_filter`, absent = on, only `false`
+  turns it off (`feeds_adult.filter_on`; the panel's copy is
+  `webapp.main.feed_adult_filter_on`). An entry its site marks as adult is
+  still posted, but without pictures, GIF or video (`AdultContent` in
+  `feeds_rss._create_embed`, `_adult` in the embed dict). An article that only
+  embeds a marked YouTube video loses that video, not its picture. Marks, all
+  in `core/feeds_adult.py`: the entry's `media:rating`, category or bracketed
+  title tag; the page's `rating` meta tag or header, `isFamilyFriendly`,
+  `og:restrictions:age`, itch.io's notice; X (`possibly_sensitive`, asked
+  through FxEmbed's API), Steam's content codes 3 and 4, Bluesky's labels; a
+  new site's mark goes there too. X's, Steam's and an embedded video's answers
+  are kept for an hour (`feeds_adult._ask`), failed requests aren't. No mark,
+  or a site that can't be asked, means not adult: most sites never say (none of
+  ANN, Anime Corner, MyAnimeList or Crunchyroll does). IsThereAnyDeal is the
+  exception: it marks every game, so only `"mature": false` counts as safe. Set
+  when adding a feed (`/feeds` RSS and Bluesky screens, the panel's form) or
+  later (`/feeds` button, panel checkbox); Log wording "adult filter on/off".
 - **At most 50 feeds per server** (`feeds_config.MAX_FEEDS_PER_GUILD`, enabled
   or not; the bot is public and polls every feed each minute):
   `FeedCog.add_feed` refuses more (`FeedRepository.create_feed(max_feeds=)`
   raises `FeedLimitReached`), and the `/feeds` Add button, the RSS form's
-  Create and the Reddit/Bluesky preview's Confirm say why first
+  Create and the Bluesky preview's Confirm say why first
   (`FeedCog.feed_limit_problem`, `feed_limit_text`). The panel's create route
   refuses too, and its server page shows a note instead of the Add feed form.
   Both count in the insert's transaction while holding the server's `guilds`
@@ -266,8 +285,14 @@ out of the built image (`docker create`, then `docker cp`).
   Post latest and /feeds), so it can't map a network. Tests that serve feeds
   from 127.0.0.1 count that address as public (`test_preview.py`,
   `test_net_guard.py`'s `allow_loopback`); tests passing their own plain
-  aiohttp session aren't affected. Fixed hosts (Reddit's and Bluesky's APIs)
-  use plain sessions.
+  aiohttp session aren't affected. Fixed hosts (Bluesky's API;
+  FxEmbed's and Steam's, asked by `feeds_adult._get_json`) use plain requests.
+- **No text can keep the bot busy**: a feed's author writes the feed and picks
+  the pages (up to 10 MB and 2 MB), and Python runs nothing else while a
+  pattern works. Never search those with a pattern that starts over at every
+  match of its beginning (`<meta[^>]+property=`, `<[^>]+>`): hours on a text
+  made for it. Tags come from `core.html_tags` (`tags`, `attributes`);
+  `test_html_tags.py` times every reader, so add new ones there.
 - **Feed posts never ping**: every feed post, edit, video follow-up and
   /feeds preview passes `AllowedMentions.none()` (`cogs.feeds.NO_MENTIONS`;
   the preview in `feeds_add` builds its own): entry text can say @everyone and
@@ -353,30 +378,33 @@ have `feed_auto_deleted` (before feeds were turned off instead) or
 ## Feed posting
 
 Card layout: `## [title](url)`, byline with a dynamic timestamp, description
-(cut to 500 chars in `feeds_rss._create_embed`, boilerplate stripped),
+(cut to 500 chars in `feeds_rss._create_embed`, without a repeated title),
 MediaGallery, then Open + Feedback buttons.
 Posted through a per-channel webhook with the feed's name and avatar; falls back
 to the bot user if webhooks are denied.
 
 - **RSS/Atom**: thumbnail from OpenGraph or media tags.
-- **Reddit**: `/new.rss`; `i.redd.it` full-res images; galleries via the Reddit
-  JSON API with the cookie in `COOKIES_PATH` if present.
-- **Bluesky**: `get_image_urls()` for all post images.
+- **Reddit** ended its RSS feeds on 13 November 2026. A `reddit.com` feed URL is
+  refused when adding a feed or changing its address (`/feeds`, the panel and
+  its URL check: `feeds_config.ended_feed_text`, copied in `webapp.main`);
+  add other such sites there. A feed saved before that keeps failing to fetch,
+  and can still be edited.
+- **Bluesky**: `feeds_thumbnails.find_gallery` (`get_image_urls()`) for all post
+  images.
 - **BBC**: `/976/` upscaled CDN images.
 - **Anime News Network**: og:image is behind Cloudflare, so hosts in
   `feeds_cv2.ATTACH_IMAGE_HOSTS` are downloaded and uploaded as attachments
   (dropped on failure).
 - **Placeholder og:images** (<200px, favicon/apple-touch-icon paths) are ignored
   in favour of the feed's own `media:thumbnail` (e.g. Crunchyroll News).
-- **IsThereAnyDeal giveaways**: every giveaway page has the same site-wide
-  og:image, so the image comes from the game's ITAD page that the entry text
-  links (`feeds_thumbnails._LINKED_IMAGE_PAGES`; add other such sites there).
-  The deals feed links the game page itself and needs nothing.
-- **IsThereAnyDeal bundles**: the same site-wide og:image problem, but a bundle
-  has many games: `feeds_thumbnails.find_gallery` reads their banners from the
-  page's own data (`var page = [...]`) and the card shows the first 10 (a
-  legacy embed, the first). Games the page marks `mature`, and whole mature
-  bundles, never show a banner: those cards keep the site's picture.
+- **IsThereAnyDeal bundles and giveaways**: every bundle page has the same
+  site-wide og:image, and every giveaway page another. `feeds_thumbnails.find_gallery`
+  reads the games' banners from the page's own data (`var page = [...]`); the
+  card shows the first 10 (a legacy embed, the first). The deals feeds link the
+  game's page, whose og:image is its banner.
+- **IsThereAnyDeal adult games** show no banner while the feed's adult filter is
+  on: only a game (and bundle or giveaway) the page marks `"mature": false`
+  does. Other bundles and giveaways keep the site's picture, other deals have none.
 - **YouTube**: a bare-URL follow-up after the card (new posts only); found via
   the entry, embedded players on the article page, or the Crunchyroll stories
   API. YouTube channel feeds post the player alone. None of this with the
@@ -444,7 +472,10 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e PYTHONPATH=/src -e DISCORD_TOKEN=du
 
 `test_ann.py` (category filter, ANN images, /feeds modals), `test_cr.py`
 (placeholder og:images, IsThereAnyDeal giveaway and bundle images), `test_video.py` (YouTube/X follow-ups, posting, the
-Videos setting and its /feeds button),
+Videos setting and its /feeds button), `test_adult.py` (the adult filter: each
+site's mark, what isn't one, what a marked card loses, asking each site once,
+the /feeds buttons), `test_html_tags.py` (pictures, players and text read from
+pages and feeds, and how long texts made to be slow take),
 `test_health.py` (fetch health), `test_events.py` (Log, audit, toggles, colours,
 auto-disable, deleted channels, feed alerts and owner DMs), `test_preview.py` (/feeds preview webhook), `test_post_latest.py` (Post
 latest: /feeds button, bot API route, what's posted and what's refused),
@@ -452,7 +483,7 @@ latest: /feeds button, bot API route, what's posted and what's refused),
 to `POST_RETRIES`; edits and posted-but-unstored cards aren't retried),
 `test_deleted_channel_ui.py` (/feeds won't enable a feed whose channel is gone),
 `test_security.py` (server boundaries, startup checks, the feeds-per-server
-limit in /feeds),
+limit in /feeds, Reddit addresses refused there),
 `test_api_secret.py` (every bot API route over HTTP: no, wrong or unset
 BOT_API_SECRET is 401 and does nothing, the refusal is logged without the
 value; the right one works; `test_panel_feeds.py`'s fake bot API refuses
@@ -470,7 +501,7 @@ Docker through sudo on Linux, the summary, the Compose backup service, Python
 3.8 grammar; runs on Windows too),
 `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
-(the panel's new-feed template and feed limit match the bot's; reads
+(the panel's new-feed template, feed limit and refused sites match the bot's; reads
 `webapp/main.py`'s source), `test_commands.py` (slash commands are registered
 for server installs and server channels only, not User Install or DMs),
 `test_owner.py` (/servers only in OWNER_GUILD_ID and only for BOT_OWNER_ID,
@@ -480,7 +511,7 @@ refused channels, failed sends, the startup check, real GUILD_CREATE /
 GUILD_DELETE payloads through discord.py),
 `test_help.py` (/help's link buttons: Support server only for a valid
 SUPPORT_SERVER_URL, one warning per invalid value, at most 5 per row).
-`test_panel_feeds.py` (panel feed forms: categories, colour, Videos, Log
+`test_panel_feeds.py` (panel feed forms: categories, colour, Videos, adult filter, Log
 entries, scalar templates, Post latest, the owner's server list, the footer's
 Support server link, security headers, input checks, the feed limit, also
 with the panel and the bot's repository adding at the same moment) runs in
@@ -493,8 +524,6 @@ same, on a throwaway database, for other panel routes that write.
 
 ## Known limitations
 
-- Reddit's JSON API is blocked from datacenter IPs without a `reddit_session`
-  cookie, so galleries need `cookies.txt`.
 - Feeds feedparser flags as malformed ("bozo"), such as Latin-1 feeds, are
   rejected and count as failing.
 - Single buttons in a CV2 ActionRow are always left-aligned; containers allow

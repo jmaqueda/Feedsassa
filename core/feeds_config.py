@@ -1,5 +1,8 @@
 # core/feeds_config.py
 
+from typing import Optional
+from urllib.parse import urlsplit
+
 from core.config import config
 
 # Configuration constants (now using centralized config)
@@ -23,6 +26,21 @@ def feed_limit_text(count: int) -> str:
     """What an admin sees when their server has no room for another feed."""
     return (f"This server has {count} feeds, and {MAX_FEEDS_PER_GUILD} is the most a server "
             "can have. Delete one to add another.")
+
+
+def ended_feed_text(url: str) -> Optional[str]:
+    """Why a feed at this URL could never post, or None. Reddit ended its RSS
+    feeds on 13 November 2026, with no replacement: their addresses only answer
+    errors now. The web panel keeps a copy (webapp.main.ended_feed_text);
+    tests/test_panel_template.py checks the two match."""
+    try:
+        host = (urlsplit(url.strip()).hostname or "").rstrip(".")
+    except ValueError:  # not a URL; refused elsewhere
+        return None
+    if host == "reddit.com" or host.endswith(".reddit.com"):
+        return "Reddit ended its RSS feeds in November 2026, so a Reddit feed can't post anything."
+    return None
+
 
 def is_bluesky_feed_url(url: str) -> bool:
     """Check if the given URL is a Bluesky profile feed"""

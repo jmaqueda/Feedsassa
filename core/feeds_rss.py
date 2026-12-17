@@ -16,7 +16,8 @@ import logging
 import feedparser
 import aiohttp
 
-from core import net_guard
+from core import feeds_adult, net_guard
+from core.feeds_adult import AdultContent
 from core.feeds_thumbnails import find_gallery, find_thumbnail
 from core.feeds_video import FOLLOWUPS_KEY, find_entry_video, followups_on, is_youtube_feed
 from core.config import config
@@ -142,23 +143,34 @@ _HTML_ENTITIES = {
 }
 
 
+def _character(code: re.Match) -> str:
+    """The character of a "&#NNN;" code, or the code itself if there's none."""
+    try:
+        return chr(int(code.group(1)))
+    except (ValueError, OverflowError):
+        return code.group(0)
+
+
 def _strip_html(text: str) -> str:
     """Strip HTML tags and decode HTML entities from text"""
     if not text:
         return text
 
-    text = _REMOVE_TAGS.sub('', text)
+    # No tag ends after the last ">", and looking for one from every "<" there
+    # takes hours on a long text made for it (see core.html_tags).
+    last = text.rfind('>') + 1
+    text = _REMOVE_TAGS.sub('', text[:last]) + text[last:]
 
     for entity, replacement in _HTML_ENTITIES.items():
         text = text.replace(entity, replacement)
 
-    text = re.sub(r'&#(\d+);', lambda m: chr(int(m.group(1))), text)
+    text = re.sub(r'&#(\d+);', _character, text)
 
     return text.strip()
 
 # Keys in embed_template that configure the feed rather than describe the post.
 # They are skipped when the template is rendered into an embed.
-_TEMPLATE_CONTROL_KEYS = {"categories", FOLLOWUPS_KEY}
+_TEMPLATE_CONTROL_KEYS = {"categories", FOLLOWUPS_KEY, feeds_adult.FILTER_KEY}
 
 
 def category_filter(feed_cfg: Dict[str, Any]) -> set[str]:
@@ -460,9 +472,20 @@ async def extract_new_embeds(parsed, feed_cfg: Dict[str, Any], guild_id: int, db
 def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Create embed from entry and feed config"""
     published = _entry_published(entry) or datetime.now(timezone.utc)
-    gallery = find_gallery(entry)
-    thumb = gallery[0] if gallery else find_thumbnail(entry)
     tpl = feed_cfg.get("embed_template", {})
+    # The adult filter (on unless the feed turned it off): an entry marked as
+    # adult gets a card without pictures, and no video below it.
+    adult_filter = feeds_adult.filter_on(tpl)
+    adult = False
+    try:
+        if adult_filter and (mark := feeds_adult.entry_mark(entry)):
+            raise AdultContent(mark)
+        gallery = find_gallery(entry, adult_filter)
+        thumb = gallery[0] if gallery else find_thumbnail(entry, adult_filter)
+    except AdultContent as mark:
+        log.info("%s: marked as adult (%s), posted without pictures: %s",
+                 feed_cfg.get("name"), mark, entry.get("link"))
+        adult, gallery, thumb = True, [], None
     embed = _render_template(tpl, entry, thumb, published)
     if not embed.get("title"):
         # Templates without a title (feeds created in older web panel versions
@@ -486,6 +509,8 @@ def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
     if embed.get("url"):
         embed["url"] = link_for_discord(embed["url"])
     embed["_raw_description"] = raw_desc  # kept for video/GIF URL detection
+    if adult:
+        embed["_adult"] = True  # the cog posts no GIF or video for it either
 
     img = embed.get("image", {}) or {}
     if not img.get("url") and thumb:
@@ -494,7 +519,12 @@ def _create_embed(entry, feed_cfg: Dict[str, Any]) -> Dict[str, Any]:
     # YouTube/X: posted as its own message so Discord shows a playable player
     # (find_thumbnail above already fetched the article page, filling the cache).
     # With the feed's Videos setting off: none, and the card keeps its image.
-    video_url, link_is_video = find_entry_video(entry) if followups_on(tpl) else (None, False)
+    video_url, link_is_video = find_entry_video(entry) if followups_on(tpl) and not adult else (None, False)
+    if video_url and adult_filter and not link_is_video and (mark := feeds_adult.video_mark(video_url)):
+        # An article with an adult video: only the video is left out. (An entry
+        # that links the video itself was checked above.)
+        log.info("%s: video marked as adult (%s), not posted: %s", feed_cfg.get("name"), mark, video_url)
+        video_url = None
     if video_url:
         embed["_video_url"] = video_url
         if link_is_video:

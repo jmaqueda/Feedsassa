@@ -69,11 +69,9 @@ services:
       - SUPPORT_SERVER_URL=${SUPPORT_SERVER_URL:-}
       # HTTP Configuration
       - HTTP_TIMEOUT=${HTTP_TIMEOUT:-30}
-      # Cookies
-      - COOKIES_PATH=${COOKIES_PATH:-/app/data/cookies.txt}
     volumes:
       - ./logs:/app/logs                     # Log files
-      - ./data:/app/data                     # status.json snapshot, cookies.txt
+      - ./data:/app/data                     # status.json snapshot, owner_guild.json
     expose:
       - "8090"
     networks:

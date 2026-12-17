@@ -136,7 +136,7 @@ async def main():
             return feed_hook
 
         cog = types.SimpleNamespace(get_or_create_webhook=get_or_create)
-        layout = _PreviewLayout(cog, "rss", "ANN", url, "https://example.com/a.png", "ANN")
+        layout = _PreviewLayout(cog, "ANN", url, "https://example.com/a.png")
         layout.channel_id = channel.id
         inter, followups = interaction(channel)
         await layout.create_preview(inter)
@@ -163,7 +163,7 @@ async def main():
         async def none(ch, name, actor=None):
             return None
 
-        layout = _PreviewLayout(types.SimpleNamespace(get_or_create_webhook=none), "rss", "ANN", url, None, "ANN")
+        layout = _PreviewLayout(types.SimpleNamespace(get_or_create_webhook=none), "ANN", url, None)
         layout.channel_id = channel.id
         inter, followups = interaction(channel)
         await layout.create_preview(inter)

@@ -34,13 +34,15 @@ from urllib.parse import quote
 
 import aiohttp
 
+from core.html_tags import attributes, tags
+
 log = logging.getLogger("tausendsassa.feeds_video")
 
 _ID = r"[A-Za-z0-9_-]{11}"
 # [M1] (?:https?:)?// also accepts protocol-relative embeds: src="//www.youtube.com/embed/ID"
 _YT_RE = re.compile(
     r"(?:https?:)?//(?:(?:www|m|music)\.)?(?:youtube\.com|youtube-nocookie\.com)/"
-    r"(?:watch\?(?:[^\s\"'<>#]*?&)?v=|embed/|shorts/|live/|v/)(" + _ID + r")(?![A-Za-z0-9_-])"
+    r"(?:watch\?(?:[^\s\"'<>#]{0,300}?&)?v=|embed/|shorts/|live/|v/)(" + _ID + r")(?![A-Za-z0-9_-])"
     r"|(?:https?:)?//youtu\.be/(" + _ID + r")(?![A-Za-z0-9_-])",
     re.IGNORECASE,
 )
@@ -48,15 +50,13 @@ _YT_RE = re.compile(
 #  <iframe src|data-src|data-lazy-src="…youtube…/embed/ID">  (standard + lazy-load plugins)
 #  <iframe src="…youtube-iframe-handler.html?yt_embed=ID">     (wrappers, e.g. Anime Corner)
 #  <lite-youtube videoid="ID">, <div class="rll-youtube-player" data-id="ID">  (WordPress)
-_IFRAME_RE = re.compile(r"<iframe\b[^>]*>", re.IGNORECASE)
 _IFRAME_SRC_RE = re.compile(r"\b(?:data-(?:lazy-)?)?src=[\"']([^\"']+)[\"']", re.IGNORECASE)
 _WRAPPED_ID_RE = re.compile(r"[?&](?:yt_embed|youtube_id|video_id|vid|v)=([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
-_LITE_RE = re.compile(
-    r"<lite-youtube\b[^>]*\bvideoid=[\"']([A-Za-z0-9_-]{11})[\"']"
-    r"|<div\b[^>]*rll-youtube-player[^>]*\bdata-id=[\"']([A-Za-z0-9_-]{11})[\"']",
-    re.IGNORECASE)
 # 11-char path words that are not video ids (embed/videoseries?list=... = playlist)
 _NOT_IDS = {"videoseries"}
+# For requests to YouTube's own pages: "no optional cookies" (its consent page's
+# "Reject all"). Without it, visitors in the EU get that page, not the video's.
+YOUTUBE_COOKIE = {"Cookie": "SOCS=CAE="}
 
 # X/Twitter posts: Discord's own x.com previews are unreliable, so the link is
 # posted through FxEmbed, which gives full images and playable video. Same
@@ -107,7 +107,7 @@ def youtube_in_iframes(html: str) -> Optional[str]:
     """First YouTube video *embedded as a player* on a page. Plain links are
     ignored: on article pages they are often references or sidebar/channel links."""
     html = html or ""
-    for tag in _IFRAME_RE.findall(html):
+    for tag in tags(html, "iframe"):
         for src in _IFRAME_SRC_RE.findall(tag):
             src = unescape(src)
             url = youtube_in_text(src)
@@ -117,9 +117,13 @@ def youtube_in_iframes(html: str) -> Optional[str]:
                 m = _WRAPPED_ID_RE.search(src)
                 if m and m.group(1).lower() not in _NOT_IDS:
                     return watch_url(m.group(1))
-    m = _LITE_RE.search(html)
-    if m:
-        return watch_url(m.group(1) or m.group(2))
+    for tag in tags(html, "lite-youtube|div"):
+        if tag[:5].lower() == "<lite":
+            vid = attributes(tag).get("videoid")
+        else:
+            vid = attributes(tag).get("data-id") if "rll-youtube-player" in tag.lower() else None
+        if vid and re.fullmatch(_ID, vid):
+            return watch_url(vid)
     return None
 
 
@@ -129,8 +133,14 @@ def x_fix_url(link: str) -> Optional[str]:
     return f"https://{X_FIX_DOMAIN}/{m.group(1)}/status/{m.group(2)}/{X_FIX_LANG}" if m else None
 
 
+def x_status(link: str) -> Optional[tuple[str, str]]:
+    """(user, post id) of an X/Twitter post link, else None."""
+    m = _X_STATUS_RE.match((link or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
 def is_x_status(link: str) -> bool:
-    return bool(_X_STATUS_RE.match((link or "").strip()))
+    return x_status(link) is not None
 
 
 def is_youtube_feed(feed_url: str) -> bool:

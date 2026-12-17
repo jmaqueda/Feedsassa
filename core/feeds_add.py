@@ -1,12 +1,12 @@
 """Feed creation UI v2 — type selector, auto-fill, preview webhook.
 
-Flow: /feeds → Add Feed → pick type → simplified modal → preview → confirm.
+Flow: /feeds → Add Feed → pick type → details → preview (Bluesky) → confirm.
 
 Types:
-  RSS         — full URL required (unchanged from v1)
-  Reddit Forum — subreddit name → r/{name}.rss, name = "r/{name} - Reddit"
-  Reddit User  — username → user/{name}.rss, name = "u/{name} - Reddit"
-  Bluesky      — handle → bsky.app/profile/{handle}/rss, name = "@{handle} - Bluesky"
+  RSS      — full URL required (feeds_dashboard.FeedAddLayout)
+  Bluesky  — handle → bsky.app/profile/{handle}/rss, name = "@{handle}"
+
+Reddit had two more until it ended its RSS feeds (feeds_config.ended_feed_text).
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import discord
 import feedparser
 
 from core import net_guard
+from core.feeds_adult import set_filter
 from core.feeds_config import new_feed_template
 
 log = logging.getLogger("tausendsassa.feeds")
@@ -39,18 +40,13 @@ class FeedTypeSelect(discord.ui.LayoutView):
 
         row1 = discord.ui.ActionRow()
         row1.add_item(_TypeButton(cog, "📡 RSS / Atom", "rss"))
-        row1.add_item(_TypeButton(cog, "📰 Reddit Forum", "reddit_forum"))
+        row1.add_item(_TypeButton(cog, "🦋 Bluesky", "bluesky"))
         container.add_item(row1)
 
-        row2 = discord.ui.ActionRow()
-        row2.add_item(_TypeButton(cog, "👤 Reddit User", "reddit_user"))
-        row2.add_item(_TypeButton(cog, "🦋 Bluesky", "bluesky"))
-        container.add_item(row2)
-
         from core.feeds_dashboard import _BackButton
-        row3 = discord.ui.ActionRow()
-        row3.add_item(_BackButton(cog))
-        container.add_item(row3)
+        row2 = discord.ui.ActionRow()
+        row2.add_item(_BackButton(cog))
+        container.add_item(row2)
         self.add_item(container)
 
 
@@ -66,68 +62,32 @@ class _TypeButton(discord.ui.Button):
             from core.feeds_dashboard import FeedAddLayout
             await interaction.response.edit_message(view=FeedAddLayout(self.cog))
         else:
-            await interaction.response.send_modal(_SimplifiedModal(self.cog, self.feed_type))
+            await interaction.response.send_modal(_BlueskyModal(self.cog))
 
 
-# ── Simplified modal for Reddit/Bluesky ───────────────────────────────
+# ── Bluesky: the handle is enough ─────────────────────────────────────
 
-class _SimplifiedModal(discord.ui.Modal):
-    """Modal for Reddit Forum, Reddit User, and Bluesky — nickname + optional avatar/color."""
+class _BlueskyModal(discord.ui.Modal):
+    """Asks for the handle; the feed's name, URL and avatar follow from it."""
 
-    def __init__(self, cog, feed_type: str):
-        labels = {
-            "reddit_forum": ("Subreddit name", "r/", "e.g. anime"),
-            "reddit_user": ("Reddit username", "u/", "e.g. reddit"),
-            "bluesky": ("Bluesky handle", "@", "e.g. bsky.app"),
-        }
-        label, prefix, placeholder = labels[feed_type]
-        super().__init__(title=f"Add {label}")
+    def __init__(self, cog):
+        super().__init__(title="Add Bluesky feed")
         self.cog = cog
-        self.feed_type = feed_type
         self.name_field = discord.ui.TextInput(
-            label=label, placeholder=placeholder, required=True, max_length=100)
+            label="Bluesky handle", placeholder="e.g. bsky.app", required=True, max_length=100)
         self.add_item(self.name_field)
-        if feed_type in ("reddit_forum", "reddit_user"):
-            self.avatar_field = discord.ui.TextInput(
-                label="Avatar URL (optional)", required=False, max_length=500, default="")
-            self.color_field = discord.ui.TextInput(
-                label="Color (name/RGB/hex)", required=True, max_length=50, default="3498DB")
-            self.add_item(self.avatar_field)
-            self.add_item(self.color_field)
 
     async def on_submit(self, interaction: discord.Interaction):
-        raw = bare_name(self.name_field.value)
-
-        if self.feed_type == "reddit_forum":
-            feed_url = f"https://www.reddit.com/r/{raw}/new.rss"
-            feed_name = f"r/{raw}"
-        elif self.feed_type == "reddit_user":
-            feed_url = f"https://www.reddit.com/user/{raw}/new.rss"
-            feed_name = f"u/{raw}"
-        else:  # bluesky
-            feed_url = f"https://bsky.app/profile/{raw}/rss"
-            feed_name = f"@{raw}"
-        if self.feed_type in ("reddit_forum", "reddit_user"):
-            avatar_url = self.avatar_field.value.strip() or None
-        else:
-            avatar_url = await _fetch_avatar(self.feed_type, raw)
-
-        await interaction.response.edit_message(
-            view=_PreviewLayout(self.cog, self.feed_type, feed_name, feed_url, avatar_url, raw))
+        # Discord waits 3 seconds for an answer; the avatar lookup can take longer.
+        await interaction.response.defer()
+        handle = bare_handle(self.name_field.value)
+        await interaction.edit_original_response(view=_PreviewLayout(
+            self.cog, f"@{handle}", f"https://bsky.app/profile/{handle}/rss", await _fetch_avatar(handle)))
 
 
-
-def bare_name(value: str) -> str:
-    """A subreddit, Reddit user or Bluesky handle without its prefix:
-    "r/rust", "/u/user123", "@name.bsky.social" -> "rust", "user123",
-    "name.bsky.social". Removes one leading prefix (not characters, which is
-    what str.lstrip("r/") did: "rust" became "st")."""
-    raw = value.strip()
-    for prefix in ("@", "/r/", "r/", "/u/", "u/"):
-        if raw.lower().startswith(prefix):
-            raw = raw[len(prefix):]
-            break
-    return raw.strip()
+def bare_handle(value: str) -> str:
+    """A Bluesky handle without its @: "@name.bsky.social" -> "name.bsky.social"."""
+    return value.strip().removeprefix("@").strip()
 
 
 async def remove_preview_webhooks(channel, bot_user) -> int:
@@ -154,10 +114,8 @@ async def remove_preview_webhooks(channel, bot_user) -> int:
     return removed
 
 
-async def _fetch_avatar(feed_type: str, name: str) -> Optional[str]:
-    """Fetch avatar URL — Bluesky only (Reddit JSON blocked)."""
-    if feed_type != "bluesky":
-        return None
+async def _fetch_avatar(name: str) -> Optional[str]:
+    """The account's avatar URL, or None."""
     try:
         async with aiohttp.ClientSession() as session:
             resolve_url = "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle"
@@ -180,17 +138,16 @@ async def _fetch_avatar(feed_type: str, name: str) -> Optional[str]:
 class _PreviewLayout(discord.ui.LayoutView):
     """Show auto-filled settings, send a preview webhook, let user confirm or edit."""
 
-    def __init__(self, cog, feed_type: str, feed_name: str, feed_url: str,
-                 avatar_url: Optional[str], raw_name: str):
+    def __init__(self, cog, feed_name: str, feed_url: str, avatar_url: Optional[str]):
         super().__init__(timeout=300)
         self.cog = cog
-        self.feed_type = feed_type
         self.feed_name = feed_name
         self.feed_url = feed_url
         self.avatar_url = avatar_url
-        self.raw_name = raw_name
         self.channel_id: Optional[int] = None
+        self.adult_filter: bool = True
         self.preview_msg: Optional[discord.Message] = None
+        from core.feeds_dashboard import ADULT_FILTER_LINE, AddAdultFilterButton, _BackButton
 
         container = discord.ui.Container(accent_colour=discord.Colour(BLURPLE))
         lines = [
@@ -201,16 +158,18 @@ class _PreviewLayout(discord.ui.LayoutView):
             lines.append(f"-# Avatar: [link]({avatar_url})")
         else:
             lines.append("-# Avatar: *(not found — you can set one later)*")
+        lines.append(ADULT_FILTER_LINE)
         container.add_item(discord.ui.TextDisplay("\n".join(lines)))
 
+        channel_select = _PreviewChannelSelect(self)
         row1 = discord.ui.ActionRow()
-        row1.add_item(_PreviewChannelSelect(self))
+        row1.add_item(channel_select)
         container.add_item(row1)
 
         row2 = discord.ui.ActionRow()
         row2.add_item(_PreviewSendButton(self))
+        row2.add_item(AddAdultFilterButton(self, channel_select))
         row2.add_item(_PreviewConfirmButton(self))
-        from core.feeds_dashboard import _BackButton
         row2.add_item(_BackButton(cog))
         container.add_item(row2)
         self.add_item(container)
@@ -347,6 +306,7 @@ class _PreviewConfirmButton(discord.ui.Button):
         await interaction.response.defer()
 
         tpl = new_feed_template(L.feed_name, L.feed_url, 0x3498DB)
+        set_filter(tpl, L.adult_filter)
 
         new_feed = {
             "name": L.feed_name,
@@ -368,8 +328,7 @@ class _PreviewConfirmButton(discord.ui.Button):
             except Exception:
                 pass
 
-        kind = {"reddit_forum": "Reddit feed", "reddit_user": "Reddit user feed", "bluesky": "Bluesky feed"}.get(L.feed_type, "Feed")
         from core.feeds_dashboard import notice_view
         await interaction.followup.send(
-            view=notice_view(f"✅ **{kind} `{L.feed_name}` added**" if ok else "❌ Failed"),
+            view=notice_view(f"✅ **Bluesky feed `{L.feed_name}` added**" if ok else "❌ Failed"),
             ephemeral=True)

@@ -11,6 +11,8 @@ management UI is CV2.
 import discord
 from typing import List, Optional
 
+from core.feeds_adult import FILTER_KEY, filter_on, set_filter
+from core.feeds_config import ended_feed_text
 from core.feeds_video import FOLLOWUPS_KEY, followups_on
 
 BLURPLE = 0x5865F2
@@ -162,12 +164,14 @@ class FeedDetailLayout(discord.ui.LayoutView):
         enabled = feed.get("enabled", True)
         color = _feed_color(feed)
         cats = _feed_categories(feed)
+        tpl = feed.get("embed_template")
         container = discord.ui.Container(accent_colour=discord.Colour(BLURPLE))
         lines = [
             f"## 📰 {feed['name']}",
             f"-# {kind} · {_channel_name(guild, feed.get('channel_id'))} · {'✅ enabled' if enabled else '⏸ disabled'}",
             f"-# URL: {feed['feed_url']}",
-            f"-# Color: #{color:06X} · Videos: {'on' if followups_on(feed.get('embed_template')) else 'off'}",
+            f"-# Color: #{color:06X} · Videos: {'on' if followups_on(tpl) else 'off'}"
+            f" · Adult filter: {'on' if filter_on(tpl) else 'off'}",
             f"-# Categories: {', '.join(cats) if cats else 'all'}",
         ]
         container.add_item(discord.ui.TextDisplay("\n".join(lines)))
@@ -181,6 +185,7 @@ class FeedDetailLayout(discord.ui.LayoutView):
         row2 = discord.ui.ActionRow()
         row2.add_item(_CategoriesButton(cog, feed))
         row2.add_item(_VideosButton(cog, feed))
+        row2.add_item(_AdultFilterButton(cog, feed))
         row2.add_item(_PostLatestButton(cog, feed["name"]))
         container.add_item(row2)
         self.add_item(container)
@@ -322,6 +327,41 @@ class _VideosButton(discord.ui.Button):
         name = self.feed["name"]
         msg = (f"✅ **`{name}` posts YouTube videos and X posts below its cards again**" if turn_on
                else f"✅ **`{name}` now posts cards only**, without YouTube videos or X posts below them")
+        await interaction.followup.send(
+            view=notice_view(msg if ok else "❌ **Update failed**", GREEN if ok else RED),
+            ephemeral=True)
+
+
+# What turning the filter off means for the server, said wherever it can be.
+ADULT_OFF_HINT = "Use an age-restricted channel for it: Discord allows adult content only there."
+
+
+class _AdultFilterButton(discord.ui.Button):
+    """The feed's adult filter: no pictures or videos for entries their site
+    marks as adult (core.feeds_adult). Kept in embed_template."""
+
+    def __init__(self, cog, feed: dict):
+        on = filter_on(feed.get("embed_template"))
+        super().__init__(label="🔞 Turn adult filter off" if on else "🔞 Turn adult filter on",
+                         style=discord.ButtonStyle.secondary)
+        self.cog = cog
+        self.feed = feed
+
+    async def callback(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("❌ You need administrator permissions.", ephemeral=True)
+            return
+        turn_on = not filter_on(self.feed.get("embed_template"))  # what the button offered
+        tpl = await _stored_template(self.cog, interaction.guild.id, self.feed)
+        set_filter(tpl, turn_on)
+        ok = await self.cog.update_feed(interaction.guild.id, self.feed["name"], {"embed_template": tpl},
+                                         actor=interaction.user)
+        feeds = await self.cog.get_guild_feeds(interaction.guild.id)
+        feed = next((f for f in feeds if f["name"] == self.feed["name"]), self.feed)
+        await interaction.response.edit_message(view=FeedDetailLayout(self.cog, interaction.guild, feed))
+        name = self.feed["name"]
+        msg = (f"✅ **`{name}` leaves out pictures and videos marked as adult again**" if turn_on
+               else f"✅ **`{name}` now shows pictures and videos marked as adult**\n{ADULT_OFF_HINT}")
         await interaction.followup.send(
             view=notice_view(msg if ok else "❌ **Update failed**", GREEN if ok else RED),
             ephemeral=True)
@@ -496,17 +536,24 @@ class _EditModal(discord.ui.Modal):
             await interaction.response.send_message(f"❌ Invalid color: `{self.color_field.value}`", ephemeral=True)
             return
 
-        tpl = _build_embed_template(self.name_field.value, _normalize_feed_url(self.url_field.value), color_hex)
+        feed_url = _normalize_feed_url(self.url_field.value)
+        # Only for a new address: a feed that has one already can still be edited.
+        if feed_url != self.feed.get("feed_url") and (problem := ended_feed_text(feed_url)):
+            await interaction.response.send_message(f"❌ {problem}", ephemeral=True)
+            return
+
+        tpl = _build_embed_template(self.name_field.value, feed_url, color_hex)
         # Rebuilding the template must not drop settings stored alongside it
-        # (CV2 posting flag, category filter, Videos setting), as stored now.
+        # (CV2 posting flag, category filter, Videos setting, adult filter), as
+        # stored now.
         old_tpl = await _stored_template(self.cog, interaction.guild.id, self.feed)
-        for key in ("cv2", "categories", FOLLOWUPS_KEY):
+        for key in ("cv2", "categories", FOLLOWUPS_KEY, FILTER_KEY):
             if key in old_tpl:
                 tpl[key] = old_tpl[key]
 
         updates = {
             "name": self.name_field.value,
-            "feed_url": _normalize_feed_url(self.url_field.value),
+            "feed_url": feed_url,
             "avatar_url": self.avatar_field.value or None,
             "embed_template": tpl,
         }
@@ -537,6 +584,34 @@ class _EditButton(discord.ui.Button):
 
 # ── Add flow (single screen: modal for text + channel select) ───────
 
+class AddAdultFilterButton(discord.ui.Button):
+    """The adult filter of the feed being added: shows the choice, a press flips
+    it. For the RSS screen below and the Bluesky preview (feeds_add);
+    their layouts keep it in `adult_filter`, saved when the feed is created."""
+
+    def __init__(self, layout, channel_select: discord.ui.ChannelSelect):
+        super().__init__(style=discord.ButtonStyle.secondary)
+        self.layout = layout
+        self.channel_select = channel_select
+        self._show()
+
+    def _show(self):
+        self.label = f"🔞 Adult filter: {'on' if self.layout.adult_filter else 'off'}"
+
+    async def callback(self, interaction: discord.Interaction):
+        self.layout.adult_filter = not self.layout.adult_filter
+        self._show()
+        if self.layout.channel_id:
+            # Drawing the message again would empty the channel picker.
+            self.channel_select.default_values = [discord.SelectDefaultValue(
+                id=self.layout.channel_id, type=discord.SelectDefaultValueType.channel)]
+        await interaction.response.edit_message(view=self.layout)
+
+
+ADULT_FILTER_LINE = ("-# 🔞 The adult filter leaves out pictures and videos that their site marks as adult. "
+                     f"If you turn it off: {ADULT_OFF_HINT[0].lower()}{ADULT_OFF_HINT[1:]}")
+
+
 class FeedAddLayout(discord.ui.LayoutView):
     def __init__(self, cog):
         super().__init__(timeout=300)
@@ -546,15 +621,19 @@ class FeedAddLayout(discord.ui.LayoutView):
         self.avatar_url: Optional[str] = None
         self.color_hex: int = 0x3498DB
         self.channel_id: Optional[int] = None
+        self.adult_filter: bool = True
 
         container = discord.ui.Container(accent_colour=discord.Colour(BLURPLE))
         container.add_item(discord.ui.TextDisplay(
-            "## 📰 Add Feed\n-# 1) **Set details** (button)  2) pick a channel  3) **Create**"))
+            "## 📰 Add Feed\n-# 1) **Set details** (button)  2) pick a channel  3) **Create**\n"
+            + ADULT_FILTER_LINE))
+        channel_select = _AddChannelSelect(self)
         row_c = discord.ui.ActionRow()
-        row_c.add_item(_AddChannelSelect(self))
+        row_c.add_item(channel_select)
         container.add_item(row_c)
         row_b = discord.ui.ActionRow()
         row_b.add_item(_AddDetailsButton(self))
+        row_b.add_item(AddAdultFilterButton(self, channel_select))
         row_b.add_item(_AddCreateButton(self))
         row_b.add_item(_BackButton(cog))
         container.add_item(row_b)
@@ -581,8 +660,12 @@ class _AddDetailsModal(discord.ui.Modal):
         if color_hex is None:
             await interaction.response.send_message(f"❌ Invalid color: `{self.color_field.value}`", ephemeral=True)
             return
+        feed_url = _normalize_feed_url(self.url_field.value)
+        if problem := ended_feed_text(feed_url):
+            await interaction.response.send_message(f"❌ {problem}", ephemeral=True)
+            return
         self.layout.name = self.name_field.value.strip()
-        self.layout.feed_url = _normalize_feed_url(self.url_field.value)
+        self.layout.feed_url = feed_url
         self.layout.avatar_url = self.avatar_field.value.strip() or None
         self.layout.color_hex = color_hex
         await interaction.response.defer()  # silent ack; channel selection stays visible
@@ -630,13 +713,15 @@ class _AddCreateButton(discord.ui.Button):
             await interaction.response.send_message(view=notice_view(f"❌ {problem}", RED), ephemeral=True)
             return
 
+        tpl = _build_embed_template(L.name, L.feed_url, L.color_hex)
+        set_filter(tpl, L.adult_filter)
         new_feed = {
             "name": L.name,
             "feed_url": L.feed_url,
             "channel_id": L.channel_id,
             "max_items": 3,
             "avatar_url": L.avatar_url,
-            "embed_template": _build_embed_template(L.name, L.feed_url, L.color_hex),
+            "embed_template": tpl,
         }
         await interaction.response.defer()
         ok = await L.cog.add_feed(interaction.guild.id, new_feed, actor=interaction.user)

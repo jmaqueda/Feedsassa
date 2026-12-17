@@ -16,6 +16,7 @@ import discord
 import feedparser
 from aiohttp import web
 
+from core import feeds_adult
 from core import feeds_rss as rss
 from core import feeds_thumbnails as th
 from core import feeds_video as fv
@@ -168,6 +169,9 @@ def serve_pages(pages):
         html = pages.get(url, "<html></html>")
         return types.SimpleNamespace(text=html, headers={"content-type": "text/html"}, raise_for_status=lambda: None)
     th._get_page = fake_get
+    # The adult filter's own lookups (X, a video's page): nothing is marked here.
+    feeds_adult._get_page = fake_get
+    feeds_adult._get_json = lambda url, params=None: {}
 
 
 def tpl():

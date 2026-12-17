@@ -321,7 +321,7 @@ texts, opens = card_parts({"title": "News", "url": odd})
 check(opens == [fixed] and texts[0] == f"## [News]({fixed})",
       f"the card's Open button and title link get the encoded URL: {opens}")
 saved_thumb = rss.find_thumbnail
-rss.find_thumbnail = lambda entry: None  # no article-page lookup in this test
+rss.find_thumbnail = lambda entry, adult_filter: None  # no article-page lookup in this test
 try:
     parsed = feedparser.parse("""<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
 <item><title>Spaced</title><link>https://example.com/a b</link><guid>s1</guid></item></channel></rss>""")

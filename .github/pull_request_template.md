@@ -8,7 +8,7 @@
 - [ ] Refactor / cleanup
 
 ## Which area does this touch?
-- [ ] Feeds (RSS/Reddit/Bluesky)
+- [ ] Feeds (RSS/Bluesky)
 - [ ] Feedback
 - [ ] Web Panel / API
 - [ ] Log (bot_events)

@@ -41,7 +41,7 @@ check([t.term for t in parsed.entries[2].tags] == ["Korean", "Animation", "AI"],
       "feedparser exposes multiple <category> as entry.tags")
 
 OG = "https://www.animenewsnetwork.com/thumbnails/crop600x315gEJ/cms/news.10/244311/04-1.png.jpg"
-rss.find_thumbnail = lambda entry: OG  # no network: pretend og:image lookup succeeded
+rss.find_thumbnail = lambda entry, adult_filter: OG  # no network: pretend og:image lookup succeeded
 
 
 class FakeFeedsRepo:

@@ -8,15 +8,10 @@ Each entry -> Container(accent=feed_color) inside LayoutView:
   [timestamp (disabled)] [Open (link button)]
 
 Sent via webhook with per-feed username/avatar.
-
-Reddit gallery support:
-  Cookie-authenticated Reddit JSON API (no browser needed). Falls back to the
-  RSS thumbnail if the API is unreachable or yields no images.
 """
 from __future__ import annotations
 
 import logging
-import os
 import re
 from datetime import datetime
 from io import BytesIO
@@ -36,15 +31,11 @@ log = logging.getLogger("tausendsassa.feeds_cv2")
 TZ = ZoneInfo("Europe/Berlin")
 _EMOJI_RE = re.compile(r"[^\w\s@#\-.,!?(){}|&+/'\":;—–]")
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]+\)")
-_BOILERPLATE = re.compile(r"\s*submitted\s+by\s+/?u?/?[^\s\]]+", re.IGNORECASE)
-_META = re.compile(r"\s*\[link\]\s*\[comments\]\s*", re.IGNORECASE)
-_REDDIT_POST_ID_RE = re.compile(r"reddit\.com/r/\w+/comments/([a-z0-9]+)")
-_PREVIEW_REDD_RE = re.compile(r"https?://preview\.redd\.it/([^?]+)\?")
 _SVG_RE = re.compile(r"\.svg(\?|#|$)", re.IGNORECASE)
 # gifv before gif, or a .gifv link is cut to .gif
 _IMGUR_GIF_RE = re.compile(r"https?://(?:i\.)?imgur\.com/[a-zA-Z0-9]+\.(?:gifv|gif|mp4)", re.IGNORECASE)
 # Discord's MediaGallery caps at 10 items; exceeding it raises ValueError and
-# fails the whole entry (seen on large Reddit galleries).
+# fails the whole entry.
 MAX_MEDIA_ITEMS = 10
 _GFYCAT_RE = re.compile(r"https?://(?:www\.)?gfycat\.com/[a-z0-9]+", re.IGNORECASE)
 _GIPHY_RE = re.compile(r"https?://(?:www\.)?giphy\.com/(?:gifs|embed)/[a-zA-Z0-9\-]+", re.IGNORECASE)
@@ -117,8 +108,6 @@ def find_raw_video_url(entry_data: dict, entry_link: str = "") -> str | None:
     native auto-embed handle the player.
 
     Only returns URLs from known external hosts (Imgur GIFs, Giphy, Tenor, etc.).
-    Does NOT return Reddit post URLs — Discord doesn't auto-embed those.
-    v.redd.it posts are not detected (Reddit RSS doesn't expose the direct URL).
     """
     # Check both the cleaned description and the raw (pre-HTML-stripped) description
     desc = entry_data.get("description", "") or entry_data.get("summary", "")
@@ -168,8 +157,6 @@ def _plain_line(text: str) -> str:
 def _clean_description(text: str, title: str = "") -> str:
     text = _strip_html(text).strip()
     text = _MD_LINK_RE.sub(r"\1", text)
-    text = _BOILERPLATE.sub("", text)
-    text = _META.sub("", text)
     text = re.sub(r"\s+", " ", text).strip()
     if title and text:
         tlen = min(len(text), len(title))
@@ -191,81 +178,6 @@ def _fmt_timestamp(iso_str: str | None) -> str | None:
         return None
 
 
-def _load_cookies() -> dict[str, str]:
-    """Parse Netscape-format cookies.txt into {name: value} dict."""
-    cookie_path = os.environ.get("COOKIES_PATH", "/app/data/cookies.txt")
-    cookies: dict[str, str] = {}
-    try:
-        with open(cookie_path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                parts = line.split("\t")
-                if len(parts) >= 7:
-                    cookies[parts[5]] = parts[6]
-    except Exception:
-        pass
-    return cookies
-
-
-def _extract_gallery_images(data: list) -> list[str]:
-    """Extract gallery image URLs from Reddit JSON API response."""
-    try:
-        post_data = data[0]["data"]["children"][0]["data"]
-        if "media_metadata" not in post_data and "gallery_data" not in post_data:
-            return []
-
-        media_ids = []
-        if "gallery_data" in post_data:
-            media_ids = [item["media_id"] for item in post_data["gallery_data"]["items"]]
-
-        images = []
-        media_meta = post_data.get("media_metadata", {})
-        for mid in media_ids:
-            if mid in media_meta:
-                img = media_meta[mid]
-                previews = img.get("p", [])
-                if previews:
-                    img_url = previews[-1].get("u", "").replace("&amp;", "&")
-                    if img_url:
-                        images.append(img_url)
-                        continue
-                # Fallback to derived i.redd.it URL
-                ext = img.get("m", "image/jpeg").split("/")[-1]
-                if ext == "jpg":
-                    ext = "jpeg"
-                img_id = img.get("id", mid)
-                images.append(f"https://i.redd.it/{img_id}.{ext}")
-        return images
-    except Exception:
-        return []
-
-async def fetch_gallery_images(post_url: str) -> list[str] | None:
-    """Resolve Reddit gallery images via the JSON API with cookies (no browser)."""
-    m = _REDDIT_POST_ID_RE.search(post_url)
-    if not m:
-        return None
-    post_id = m.group(1)
-
-    cookies = _load_cookies()
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                f"https://www.reddit.com/comments/{post_id}.json",
-                cookies=cookies if cookies else None,
-                timeout=aiohttp.ClientTimeout(total=15),
-            ) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    images = _extract_gallery_images(data)
-                    if images:
-                        return images
-    except Exception:
-        pass
-    return None
-
-
 def build_entry_view(
     entry_data: dict[str, Any],
     feed_name: str,
@@ -276,8 +188,8 @@ def build_entry_view(
 ) -> discord.ui.LayoutView:
     """Build a single-entry CV2 LayoutView from _create_embed output.
 
-    gallery_images: Optional gallery images. If provided, replaces the single
-    RSS thumbnail with all gallery images in the MediaGallery.
+    gallery_images: Optional images. If provided, the MediaGallery shows all of
+    them instead of the entry's single image.
     guild_id: If provided, a Feedback button is added next to the Open button.
     """
     view = discord.ui.LayoutView(timeout=None)
@@ -291,11 +203,9 @@ def build_entry_view(
         f"## [{clean_title}]({url})" if url and clean_title else f"## {clean_title or title}"
     ))
 
-    # Timestamp + optional author (Reddit: "Posted by u/username · 2h ago")
+    # Timestamp + optional author ("Posted by name · 2h ago")
     ts = _fmt_timestamp(entry_data.get("timestamp"))
     author = _plain_line(entry_data.get("_author_name", ""))
-    if author and author.startswith("/u/"):
-        author = author[1:]  # "/u/username" → "u/username"
     byline_parts = [f"Posted by {author}"] if author else []
     if ts:
         byline_parts.append(ts)
@@ -308,17 +218,13 @@ def build_entry_view(
             desc = desc[:DESCRIPTION_MAX_CHARS].rsplit(" ", 1)[0] + "[...]"
         container.add_item(discord.ui.TextDisplay(desc))
 
-    # Collect images: gallery from Pi > entry data image
+    # Collect images: the entry's gallery, else its single image
     images = []
     if gallery_images:
         images = gallery_images
     else:
         img = (entry_data.get("image") or {}).get("url", "")
         if img and not _SVG_RE.search(img):
-            # Reddit: strip preview params → full-res i.redd.it
-            pm = _PREVIEW_REDD_RE.match(img) if "reddit.com" in (entry_data.get("url") or "") else None
-            if pm:
-                img = f"https://i.redd.it/{pm.group(1)}"
             images = [img]
 
     if images:

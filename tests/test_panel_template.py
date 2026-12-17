@@ -1,11 +1,12 @@
 """The web panel gives a new feed the same card template as /feeds, allows the
-same number of feeds per server, and its page templates keep template values
-out of inline JavaScript.
+same number of feeds per server, refuses the same sites without feeds, and its
+page templates keep template values out of inline JavaScript.
 
 The panel image doesn't include the bot's code, so webapp.main keeps its own
 copy (_new_feed_template) of core.feeds_config.new_feed_template, which the
-/feeds add flow uses. This catches the two drifting apart. The panel's function is read from webapp/main.py's source,
-so the test runs in the bot image like the others.
+/feeds add flow uses. This catches the two drifting apart. The panel's function
+is read from webapp/main.py's source, so the test runs in the bot image like the
+others.
 
 CLAUDE.md: template values never go into inline JavaScript (<script> blocks or
 on...= handlers); they go in data- attributes.
@@ -16,19 +17,20 @@ import ast
 import re
 import sys
 from pathlib import Path
+from typing import Optional
+from urllib.parse import urlsplit
 
 REPO = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(REPO))
 
-from core.feeds_config import MAX_FEEDS_PER_GUILD, new_feed_template
+from core.feeds_config import MAX_FEEDS_PER_GUILD, ended_feed_text, new_feed_template
 
 
-def panel_function(name):
+def panel_function(name, **namespace):
     """Compile one top-level function of webapp/main.py on its own (the bot image
     has no FastAPI to import the module with)."""
     tree = ast.parse((REPO / "webapp" / "main.py").read_text(encoding="utf-8"))
     node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
-    namespace = {}
     exec(compile(ast.Module(body=[node], type_ignores=[]), "webapp/main.py", "exec"), namespace)
     return namespace[name]
 
@@ -52,6 +54,14 @@ for url in ("https://example.com/feed.xml", "https://bsky.app/profile/bsky.app/r
         mine, theirs = panel_template("News", url, color), new_feed_template("News", url, color)
         check(mine == theirs, "%s, colour %06X: %s" % (
             url, color, "same template" if mine == theirs else "differs: panel %r, bot %r" % (mine, theirs)))
+
+print("sites without feeds: panel vs /feeds")
+panel_ended = panel_function("ended_feed_text", Optional=Optional, urlsplit=urlsplit)
+for url in ("https://www.reddit.com/r/anime/new.rss", "http://OLD.Reddit.com./r/a.rss", " https://reddit.com/.rss ",
+            "https://www.redditstatus.com/history.rss", "https://example.com/feed", "https://[broken/feed", ""):
+    mine, theirs = panel_ended(url), ended_feed_text(url)
+    check(mine == theirs, "%r: %s" % (url, "refused" if theirs else "allowed") if mine == theirs
+          else "%r differs: panel %r, bot %r" % (url, mine, theirs))
 
 print("feeds per server: panel vs /feeds")
 tree = ast.parse((REPO / "webapp" / "main.py").read_text(encoding="utf-8"))

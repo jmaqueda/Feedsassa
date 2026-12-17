@@ -10,7 +10,7 @@ assignees: jmaqueda
 Describe the feature or improvement.
 
 **Which part of the bot does this affect?**
-- [ ] Feeds (RSS/Reddit/Bluesky)
+- [ ] Feeds (RSS/Bluesky)
 - [ ] Feedback
 - [ ] Web Panel
 - [ ] Log

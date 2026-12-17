@@ -1,6 +1,6 @@
 """Crunchyroll placeholder og:image -> fall back to feed <media:thumbnail>.
-IsThereAnyDeal giveaways -> the og:image of the game page the entry links.
-IsThereAnyDeal bundles -> the banner of every game on the bundle's page.
+IsThereAnyDeal bundles and giveaways -> the banner of every game on the page.
+IsThereAnyDeal bundles, giveaways and deals -> never an adult game's banner.
 
 Run: DISCORD_TOKEN=x DB_PASSWORD=x python3 test_cr.py /path/to/Tausendsassa
 """
@@ -87,16 +87,6 @@ thumb = th.find_thumbnail(entry)
 check(thumb == "https://a.storyblok.com/f/178900/960x540/d6a359d85e/golden-kamuy-karafuto-arc-teaser-trailer.png",
       f"falls back to the article image: {thumb}")
 
-# IsThereAnyDeal: every giveaway page has the same site-wide og:image; the
-# entry's text links the game's ITAD page, which has the game's banner.
-ITAD_GIVEAWAY_OG = "https://isthereanydeal.com/public/assets/socials/og/og_giveaways.jpg"
-ITAD_GAME_OG = "https://assets.isthereanydeal.com/01a13e99-2718-717e-8ab5-d734d4516a7f/banner600.jpg?t=1794134773"
-ITAD_GIVEAWAY_HTML = (f'<meta property="og:image" content="{ITAD_GIVEAWAY_OG}">'
-                      '<meta property="og:image:width" content="1200">'
-                      '<meta property="og:image:height" content="630">')
-ITAD_GAME_HTML = f'<meta property="og:image" content="{ITAD_GAME_OG.replace("&", "&amp;")}">'
-ITAD_GAME_PAGE = "https://isthereanydeal.com/game/wondering-heart/info/"
-
 # Real items, as isthereanydeal.com/feeds/US/giveaways.rss and
 # /feeds/US/USD/deals.rss return them.
 ITAD_FEED = b'''<?xml version="1.0" encoding="UTF-8"?>
@@ -115,12 +105,6 @@ ITAD_FEED = b'''<?xml version="1.0" encoding="UTF-8"?>
         | <a href=https://store.epicgames.com/p/wondering-heart-5c1d2e>go to giveaway</a>
     ]]>
     </description>
-</item>
-<item>
-    <guid>https://isthereanydeal.com/giveaways/16000/</guid>
-    <title>Mystery Bundle on Somewhere</title>
-    <link>https://isthereanydeal.com/giveaways/16000/</link>
-    <description><![CDATA[expires soon | <a href=https://example.com/bundle>go to giveaway</a>]]></description>
 </item>
 <item>
     <guid isPermaLink="false">wondering-heart@1796962530</guid>
@@ -150,46 +134,16 @@ def serve_pages(pages):
     th._get_page = fake_get
 
 
-giveaway, no_game_link, deal, other_site = feedparser.parse(ITAD_FEED).entries
-pages = {
-    "https://isthereanydeal.com/giveaways/16897/": ITAD_GIVEAWAY_HTML,
-    "https://isthereanydeal.com/giveaways/16000/": ITAD_GIVEAWAY_HTML,
-    ITAD_GAME_PAGE: ITAD_GAME_HTML,
-    "https://news.example.com/roundup": PLAIN_HTML,
-}
+giveaway, deal, other_site = feedparser.parse(ITAD_FEED).entries
 
-print("IsThereAnyDeal giveaways take the game's image")
-serve_pages(pages)
-thumb = th.find_thumbnail(giveaway)
-check(thumb == ITAD_GAME_OG, f"giveaway card gets the game's banner: {thumb}")
-check(requested == [ITAD_GAME_PAGE], f"only the game page is fetched: {requested}")
-
-serve_pages({k: v for k, v in pages.items() if k != ITAD_GAME_PAGE})
-thumb = th.find_thumbnail(giveaway)
-check(thumb == ITAD_GIVEAWAY_OG, f"game page down: the giveaway page's image, as before: {thumb}")
-check(requested == [ITAD_GAME_PAGE, "https://isthereanydeal.com/giveaways/16897/"],
-      f"game page tried first, then the giveaway page: {requested}")
-
-serve_pages(pages)
-thumb = th.find_thumbnail(no_game_link)
-check(thumb == ITAD_GIVEAWAY_OG, f"giveaway without a game link: the giveaway page's image: {thumb}")
-check(requested == ["https://isthereanydeal.com/giveaways/16000/"], f"one request: {requested}")
-
-serve_pages(pages)
-thumb = th.find_thumbnail(deal)
-check(thumb == ITAD_GAME_OG, f"deals feed (links the game page itself) unchanged: {thumb}")
-check(requested == [ITAD_GAME_PAGE], f"one request: {requested}")
-
-serve_pages(pages)
-thumb = th.find_thumbnail(other_site)
-check(thumb == "https://cdn.example.com/a.jpg?w=1200&h=630",
-      f"other sites linking an ITAD game page keep their own image: {thumb}")
-check(requested == ["https://news.example.com/roundup"], f"the ITAD page is not fetched: {requested}")
-
-# IsThereAnyDeal bundles: one site-wide og:image again, and many games. The
-# pictures are in the page's data, laid out like this on every bundle page.
+# IsThereAnyDeal: every bundle page has the same site-wide og:image, and every
+# giveaway page another. The games' pictures are in the page's data, laid out
+# like this.
 BUNDLE = "https://isthereanydeal.com/bundles/16938/"
 ITAD_BUNDLE_OG = "https://isthereanydeal.com/public/assets/socials/og/og_bundles.jpg"
+GIVEAWAY = "https://isthereanydeal.com/giveaways/16897/"
+ITAD_GIVEAWAY_OG = "https://isthereanydeal.com/public/assets/socials/og/og_giveaways.jpg"
+GAME_PAGE = "https://isthereanydeal.com/game/wondering-heart/info/"
 ALL_SIZES = ("boxart", "banner145", "banner300", "banner400", "banner600")
 
 
@@ -203,14 +157,26 @@ def game(game_id, mature=False, sizes=ALL_SIZES):
             "assets": {size: banner(game_id, size) for size in sizes} or []}
 
 
-def bundle_html(*tiers, mature=False):
-    data = ["Bundle", {"liveData": {"title": "B", "mature": mature, "byob": [],
-                                    "tiers": [{"note": None, "addon": False, "games": list(t)} for t in tiers]},
-                       "revision": None}]
-    return (f'<meta property="og:image" content="{ITAD_BUNDLE_OG}">'
+def itad_html(kind, data, og):
+    return (f'<meta property="og:image" content="{og}">'
             '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
             '<script>\nvar g = {"country":"US","page":1};\nvar page = '
-            + json.dumps(data).replace("/", "\\/") + ';\n</script><script>start(page);</script>')
+            + json.dumps([kind, data]).replace("/", "\\/") + ';\n</script><script>start(page);</script>')
+
+
+def bundle_html(*tiers, mature=False):
+    tiers = [{"note": None, "addon": False, "games": list(t)} for t in tiers]
+    return itad_html("Bundle", {"liveData": {"title": "B", "mature": mature, "byob": [], "tiers": tiers},
+                                "revision": None}, ITAD_BUNDLE_OG)
+
+
+def giveaway_html(*games, mature=False):
+    return itad_html("Giveaway", {"liveData": {"title": "G", "mature": mature, "games": list(games)},
+                                  "revision": None}, ITAD_GIVEAWAY_OG)
+
+
+def game_html(mature=False):
+    return itad_html("Game", {"game": game("one", mature), "detail": {"mature": mature}}, banner("one"))
 
 
 def bundle_entry(link=BUNDLE):
@@ -222,11 +188,16 @@ def bundle_entry(link=BUNDLE):
     return feedparser.parse(feed).entries[0]
 
 
-def card(html, template=None):
-    serve_pages({BUNDLE: html} if html else {})
-    return rss._create_embed(bundle_entry(), {
+def card(html, template=None, entry=None):
+    entry = entry or bundle_entry()
+    serve_pages({entry.link: html} if html else {})
+    return rss._create_embed(entry, {
         "name": "Bundles", "embed_template": template or {"cv2": True, "title": "{title}", "url": "{link}",
                                                           "image": {"url": "{thumbnail}"}}})
+
+
+def picture(e):
+    return (e.get("image") or {}).get("url")
 
 
 print("IsThereAnyDeal bundles take every game's banner")
@@ -263,8 +234,45 @@ e = card(bundle_html([game("one"), game("two")]),
 check("_gallery_images" not in e and e["image"] == {"url": "https://example.com/mine.png"},
       "a feed with its own image in the template keeps it")
 
-serve_pages(pages)
-check(th.find_gallery(giveaway) == [] and th.find_gallery(deal) == [] and th.find_gallery(other_site) == []
+print("IsThereAnyDeal giveaways")
+e = card(giveaway_html(game("one")), entry=giveaway)
+check(picture(e) == banner("one") and e["_gallery_images"] == [banner("one")], "the game's banner")
+check(requested == [GIVEAWAY], f"one request: {requested}")
+e = card(giveaway_html(game("one"), game("two")), entry=giveaway)
+check(e["_gallery_images"] == [banner("one"), banner("two")], "several games: each one's banner")
+for what, html in (("an adult game", giveaway_html(game("one", mature=True))),
+                   ("a giveaway marked adult", giveaway_html(game("one"), mature=True)),
+                   ("a game that isn't marked either way", giveaway_html(unflagged)),
+                   ("a game without pictures", giveaway_html(game("one", sizes=()))),
+                   ("no page data", giveaway_html(game("one")).replace("var page", "var other"))):
+    e = card(html, entry=giveaway)
+    check("_gallery_images" not in e and picture(e) == ITAD_GIVEAWAY_OG, f"{what}: the site's picture")
+
+print("IsThereAnyDeal deals")
+e = card(game_html(), entry=deal)
+check(picture(e) == banner("one") and "_gallery_images" not in e, "the game's banner, from the game's page")
+check(requested == [GAME_PAGE], f"one request: {requested}")
+e = card(game_html(mature=True), entry=deal)
+check(e["title"] == "Wondering Heart" and not picture(e), "an adult game: a card without a picture")
+for what, html in (("not marked either way", game_html().replace('"mature"', '"other"')),
+                   ("no page data", game_html().replace("var page", "var other"))):
+    check(not picture(card(html, entry=deal)), f"{what}: a card without a picture")
+
+print("IsThereAnyDeal with the adult filter off")
+OFF = {"cv2": True, "title": "{title}", "url": "{link}", "image": {"url": "{thumbnail}"}, "adult_filter": False}
+e = card(bundle_html([game("one"), game("adult", mature=True)], mature=True), OFF)
+check(e["_gallery_images"] == [banner("one"), banner("adult")], "a bundle shows every game's banner")
+e = card(giveaway_html(game("one", mature=True)), OFF, giveaway)
+check(picture(e) == banner("one"), "a giveaway shows the adult game's banner")
+e = card(game_html(mature=True), OFF, deal)
+check(picture(e) == banner("one") and "adult_filter" not in e, "a deal too; the setting isn't rendered into the card")
+
+print("Other sites")
+e = card(PLAIN_HTML, entry=other_site)
+check(picture(e) == "https://cdn.example.com/a.jpg?w=1200&h=630" and requested == ["https://news.example.com/roundup"],
+      f"a page that links an ITAD game keeps its own image: {requested}")
+serve_pages({})
+check(th.find_gallery(deal) == [] and th.find_gallery(other_site) == []
       and th.find_gallery(bundle_entry("https://example.com/bundles/1/")) == [] and requested == [],
-      "every other entry: no gallery, no request")
+      "only ITAD bundles and giveaways get a gallery; nothing else is fetched for one")
 print(f"\nALL PASSED ({n} checks)")

@@ -10,7 +10,7 @@ import os
 
 PRIVACY_POLICY = """# Privacy Policy
 
-**Last Updated:** December 3, 2026
+**Last Updated:** December 16, 2026
 
 This Privacy Policy describes how this Discord bot ("Bot") and its web admin
 panel ("Web Panel") collect, use, and protect information. The Bot is an
@@ -63,7 +63,7 @@ operator named in Section 10, not by the authors of that software.
 
 ## 2. How We Use Information
 
-- **Feeds**: Fetch the configured RSS/Atom, Reddit and Bluesky feeds and post
+- **Feeds**: Fetch the configured RSS/Atom and Bluesky feeds and post
   new entries to the configured channels, mostly through Discord webhooks.
 - **Feedback**: Deliver feedback to the server's admins and the Bot operator,
   and let admins reply by direct message.
@@ -104,10 +104,9 @@ as each feature requires (Section 4).
 - **Discord**: All Bot functionality runs through Discord's API, which receives
   user, server and message data as part of normal operation.
 - **Feed Sources**: The configured feed URLs are fetched, and article pages may
-  be fetched to find images and videos.
-- **Reddit and Bluesky**: Reddit feeds use Reddit's public RSS (and, if the
-  operator configures a Reddit cookie, its JSON API for image galleries);
-  Bluesky feeds use the Bluesky public API.
+  be fetched to find images and videos. To tell whether a linked post, game or
+  video is marked as adult, X (through FxEmbed), Steam or YouTube may be asked.
+- **Bluesky**: Bluesky feeds use the Bluesky public API.
 - **Media Hosts**: Images and videos linked from feed entries are displayed
   through Discord.
 
@@ -155,7 +154,7 @@ For privacy questions or requests:
 
 TERMS_OF_SERVICE = """# Terms of Service
 
-**Last Updated:** December 7, 2026
+**Last Updated:** December 16, 2026
 
 These Terms of Service ("Terms") govern your use of this Discord bot ("Bot")
 and its web admin panel ("Web Panel"). The Bot is an instance of Feedsassa,
@@ -164,7 +163,7 @@ Bot, you agree to these Terms. If you do not agree, do not use the Bot.
 
 ## 1. Services Provided
 
-1. **News Feeds**: Posts new entries from RSS/Atom, Reddit and Bluesky feeds to
+1. **News Feeds**: Posts new entries from RSS/Atom and Bluesky feeds to
    channels chosen by server admins, with optional category filters.
 2. **Feedback**: Lets members send feedback to server admins and the operator,
    and lets admins reply by direct message.

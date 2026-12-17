@@ -19,6 +19,7 @@ from core.feeds_config import (
     MAX_FEEDS_PER_GUILD, feed_limit_text,
 )
 from core import feed_events
+from core import feeds_adult
 from core import feeds_cv2
 from core import feeds_video
 from core import net_guard
@@ -27,7 +28,7 @@ from discord.webhook.async_ import _WebhookState
 
 # How long FeedCog._post_retries remembers an entry offered again (seconds).
 _RETRIES_KEPT_FOR = 24 * 60 * 60
-# Feed posts never ping: their text comes from the feed (a Reddit title can say
+# Feed posts never ping: their text comes from the feed (a title can say
 # @everyone), and webhooks may always mention everyone. Passed on every send
 # and edit, since webhooks made from the cache don't use the bot's default.
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -490,11 +491,14 @@ class FeedCog(commands.Cog):
             self.stats[guild_id][feed.name] = {"last_run": None, "last_success": None, "failures": 0, "delivery_failures": 0}
 
             self.log.info(f"Added feed '{feed.name}' for guild {guild_id}")
-            cats = feed_events.categories_of(feed_data.get("embed_template"))
+            template = feed_data.get("embed_template")
+            cats = feed_events.categories_of(template)
+            extras = (([f"only categories: {', '.join(cats)}"] if cats else [])
+                      + ([] if feeds_adult.filter_on(template) else ["adult filter off"]))
             await feed_events.record(
                 self.bot.db, guild_id, "info", "feed_added",
                 f"Added the feed, posting to {self._channel_label(feed.channel_id)}: {feed.feed_url}"
-                + (f" (only categories: {', '.join(cats)})" if cats else ""),
+                + (f" ({'; '.join(extras)})" if extras else ""),
                 {"id": feed.id, "name": feed.name}, actor)
             return True
         except Exception as e:
@@ -1043,8 +1047,9 @@ class FeedCog(commands.Cog):
                 guid = e.get("guid")
                 entry_link = e.get("entry_link")
                 # Video/GIF hosts (Imgur/Giphy/Tenor) post the raw URL for Discord's
-                # auto-embed. RedGifs entries get a normal card.
-                video_url = feeds_cv2.find_raw_video_url(e, entry_link)
+                # auto-embed. RedGifs entries get a normal card, and so does one
+                # the adult filter caught.
+                video_url = None if e.get("_adult") else feeds_cv2.find_raw_video_url(e, entry_link)
                 if video_url:
                     self.log.debug("%s: guid=%s posted as raw video URL %s", name, guid, video_url)
                     await self._post_raw_video_url(channel, feed_cfg, e, guild_id, guid, video_url, is_update, message_info)
@@ -1061,19 +1066,9 @@ class FeedCog(commands.Cog):
                         # p+u == 0 would count toward poll_loop's feed auto-delete.
                         updates_made += 1
                     continue
-                # Collect images: found with the entry (ITAD bundles), Reddit
-                # gallery (JSON API) or Bluesky post images
+                # Several images found with the entry (ITAD bundles, Bluesky posts)
                 gallery_images = (e.get("_gallery_images") or [])[:feeds_cv2.MAX_MEDIA_ITEMS] or None
                 attach_files = None
-                if entry_link:
-                    if "reddit.com" in entry_link:
-                        gallery_images = await feeds_cv2.fetch_gallery_images(entry_link)
-                    elif "bsky.app" in entry_link:
-                        try:
-                            from core.feeds_thumbnails import get_image_urls
-                            gallery_images = get_image_urls(entry_link)
-                        except Exception:
-                            pass
 
                 # Hosts Discord can't hotlink (e.g. ANN behind Cloudflare): download
                 # the image and upload it, or drop it rather than show a broken tile.
@@ -1192,12 +1187,20 @@ class FeedCog(commands.Cog):
         are logged only — the card itself is already posted and recorded.
         """
         name = feed_cfg.get("name")
-        if not feeds_video.followups_on(feed_cfg.get("embed_template")):
+        template = feed_cfg.get("embed_template")
+        if not feeds_video.followups_on(template):
             return  # the feed's Videos setting is off: cards only
+        if entry.get("_adult"):
+            return  # caught by the feed's adult filter
         try:
             video_url = entry.get("_video_url")
             if not video_url and entry_link:
                 video_url = await feeds_video.resolve_site_video(entry_link, await self._get_session())
+                if video_url and feeds_adult.filter_on(template):
+                    mark = await asyncio.to_thread(feeds_adult.video_mark, video_url)
+                    if mark:
+                        self.log.info("%s: video marked as adult (%s), not posted: %s", name, mark, video_url)
+                        return
             if not video_url:
                 return
             webhook = await self.get_or_create_webhook(channel, name)
