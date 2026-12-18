@@ -28,7 +28,8 @@ COPY core/__init__.py core/colors.py core/support_link.py ./core/
 
 # Tailwind's standalone CLI for this machine's architecture (x86-64 or ARM64
 # servers such as a Raspberry Pi or Oracle Ampere); -f fails the build on a
-# download error instead of saving an error page as the binary.
+# download error instead of saving an error page as the binary, and --retry
+# tries again first, so one dropped connection doesn't fail it.
 # Pinned, so a new Tailwind release can't change the panel's look at the next
 # deploy, and checked against the release's sha256sums.txt. To update: change
 # the version and both checksums together, then rebuild the checked-in
@@ -41,7 +42,7 @@ RUN case "$(uname -m)" in \
       aarch64|arm64) TW_ARCH=arm64; TW_SHA256="$TAILWIND_SHA256_ARM64" ;; \
       *) echo "Unsupported architecture for Tailwind: $(uname -m)" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL -o /usr/local/bin/tailwindcss \
+    && curl -fsSL --retry 5 --retry-all-errors -o /usr/local/bin/tailwindcss \
        "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-${TW_ARCH}" \
     && echo "${TW_SHA256}  /usr/local/bin/tailwindcss" | sha256sum -c - \
     && chmod +x /usr/local/bin/tailwindcss \
