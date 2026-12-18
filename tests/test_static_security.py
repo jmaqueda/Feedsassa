@@ -13,10 +13,12 @@ the bot: the kind of rules a security linter (Bandit) and a secret scanner
   A finding names the file, line and kind, never the value.
 - .env.example holds placeholders only; .env, backups, logs and data are
   ignored by git and Docker.
-- Containers run as a non-root user, the panel binds to 127.0.0.1 only,
-  nothing is privileged, images and libraries are pinned, and Compose refuses
-  to start without the secrets.
-- The CI workflow's token is read-only and no untrusted text reaches a shell.
+- Containers run as a non-root user, the bot and panel without capabilities
+  and with no-new-privileges, the panel binds to 127.0.0.1 only, nothing is
+  privileged, images and libraries are pinned, and Compose refuses to start
+  without the secrets.
+- The CI workflow's token is read-only, no untrusted text reaches a shell,
+  and its actions are pinned to commit SHAs (Dependabot updates them).
 - Templates escape everything except the legal pages' own HTML.
 
 Run: python tests/test_static_security.py /path/to/Tausendsassa
@@ -476,6 +478,23 @@ for key in ("DISCORD_TOKEN", "DB_PASSWORD", "BOT_API_SECRET", "WEBAPP_SECRET_KEY
     uses = re.findall(r"\$\{" + key + r"(:\?|:-|\})", body)
     check(uses and all(u == ":?" for u in uses), f"Compose won't start without {key} (${{{key}:?...}})")
 
+
+def service(name):
+    """A service's lines in docker-compose.yml (comments removed)."""
+    lines = body.splitlines()
+    start = lines.index(f"  {name}:")
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= 2), len(lines))
+    return "\n".join(lines[start + 1:end])
+
+
+for name in ("bot", "webapp"):
+    block = service(name)
+    check(re.search(r"^    security_opt:\s*\n\s+- \"?no-new-privileges:true\"?\s*$", block, re.M),
+          f"{name}: no-new-privileges (nothing in it can gain privileges, e.g. through su)")
+    check(re.search(r"^    cap_drop:\s*\n\s+- \"?ALL\"?\s*$", block, re.M) and "cap_add" not in block,
+          f"{name}: every Linux capability dropped, none added back")
+
 # ── CI ───────────────────────────────────────────────────────────────
 print("the CI workflow")
 for wf in sorted((REPO / ".github" / "workflows").glob("*.y*ml")):
@@ -486,11 +505,17 @@ for wf in sorted((REPO / ".github" / "workflows").glob("*.y*ml")):
     check("pull_request_target" not in w, f"{name}: no pull_request_target (it runs fork code with secrets)")
     check(not re.search(r"\$\{\{\s*(github\.event\.|github\.head_ref|inputs\.)", w),
           f"{name}: no text from an event (PR titles, branch names) is pasted into a step")
-    actions = re.findall(r"uses:\s*(\S+)", w)
-    check(actions and all("@" in a and not re.search(r"@(main|master|latest|HEAD)$", a) for a in actions),
-          f"{name}: every action has a fixed version: {actions}")
+    actions = re.findall(r"uses:[ \t]*(\S+)(.*)", w)
+    loose = [a + c for a, c in actions if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", a)
+             or not re.fullmatch(r"\s+# v\d+(\.\d+)*", c)]
+    check(actions and not loose, f"{name}: every action is pinned to a full commit SHA, its version in a"
+          " comment (a tag can be moved to other code)" + report(loose))
     tools = re.findall(r"pipx run (\S+)", w)
     check(all("==" in t for t in tools), f"{name}: tools it installs are pinned: {tools}")
+
+dependabot = (REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+check(re.search(r"package-ecosystem:\s*\"?github-actions\"?", dependabot) and "interval:" in dependabot,
+      "Dependabot proposes updates to the pinned actions")
 
 # ── Templates ────────────────────────────────────────────────────────
 print("templates escape what they show")

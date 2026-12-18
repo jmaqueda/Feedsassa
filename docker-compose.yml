@@ -38,6 +38,13 @@ services:
     container_name: tausendsassa-bot
     restart: unless-stopped
     logging: *logging
+    # Least privilege: the bot runs as a non-root user (UID 1000) and needs no
+    # Linux capabilities, so it gets none, and no-new-privileges stops any
+    # program in the container from gaining some (setuid binaries such as su).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     depends_on:
       postgres:
         condition: service_healthy
@@ -85,6 +92,11 @@ services:
     container_name: tausendsassa-webapp
     restart: unless-stopped
     logging: *logging
+    # Least privilege, as for the bot (appuser, port 8081 needs no capability).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     depends_on:
       postgres:
         condition: service_healthy

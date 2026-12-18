@@ -1,0 +1,13 @@
+# Dependabot keeps the GitHub Actions in .github/workflows/ current. They're
+# pinned to full commit SHAs with the version in a comment
+# (`uses: owner/action@<sha>  # v1.2.3`); Dependabot updates both and opens
+# one pull request a week for all of them, which the Tests workflow then runs.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
