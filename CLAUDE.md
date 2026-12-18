@@ -107,9 +107,13 @@ readable by the user (600/700, or on Windows an ACL of the user, SYSTEM and
 Administrators). Every service uses the `x-logging` anchor (json-file,
 3 × 10 MB); the setup script prunes the project's unused images (by compose
 project label) and build cache older than a week after each update.
-Both images pin every Python library, dependencies included (`requirements.txt`,
-`requirements.webapp.txt`: a `pip freeze`, so builds are repeatable); update
-them as their header comments say, and the CI's pip-audit step checks both.
+Both images pin every Python library, dependencies included, with SHA-256
+hashes (`requirements.txt`, `requirements.webapp.txt`). pip-compile generates
+those two from `requirements.in` / `requirements.webapp.in`, which name the
+direct libraries: edit the `.in` file and regenerate as `requirements.in`'s
+header says, never the `.txt` by hand. The Dockerfiles install with
+`--require-hashes --only-binary :all:`, so a changed file or a library without
+a wheel fails the build. The CI's pip-audit step checks both images.
 The CI also runs pyflakes' checks (`flake8==7.5.0 --select=F`, no style
 rules) over the code and tests. Its actions are pinned to full commit SHAs
 with the version in a comment (`uses: owner/action@<sha>  # v1.2.3`).
@@ -569,8 +573,8 @@ requests with a timeout; SQL text built only in its `BUILDS_SQL` list and
 update_feed's column allowlist; log calls don't print secret-named values
 (`LOGS_REVIEWED` for reviewed ones); a secret scan of the files git would
 track, never `.env`, naming file, line and kind only; `.env.example`
-placeholders; ignore files; non-root images, pinned libraries, every image
-pinned by digest,
+placeholders; ignore files; non-root images, libraries pinned with hashes pip
+checks, every image pinned by digest,
 127.0.0.1 ports, Compose's `:?` secrets, no capabilities and
 no-new-privileges for the bot and panel; the CI token read-only, no event
 text in a step, actions pinned to commit SHAs, Dependabot for actions and

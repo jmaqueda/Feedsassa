@@ -1,0 +1,21 @@
+# The bot's direct libraries. requirements.txt is generated from this file:
+# exact versions, dependencies included, each with the SHA-256 hashes of its
+# files on PyPI, and the Dockerfile's pip refuses a file that doesn't match.
+# To add or update one, in a python:3.11-slim container with this file and
+# requirements.txt in the current folder:
+#   pip install pip-tools==7.7.0
+#   pip-compile --generate-hashes --strip-extras --allow-unsafe requirements.in
+# That keeps the versions already in requirements.txt; add
+# `--upgrade-package <name>` (or `--upgrade` for all) to take newer ones. Then
+# run the tests; the GitHub workflow's pip-audit check reports known
+# vulnerabilities.
+aiohttp
+asyncpg
+discord.py>=2.6  # Components V2 (CV2 feed cards)
+feedparser
+python-dotenv
+PyYAML  # core/validation.py's startup check, tests/test_setup_py.py
+requests
+tzdata  # zoneinfo fallback; the slim base image may lack /usr/share/zoneinfo
+urllib3  # used directly: core/net_guard.get_page
+yarl  # used directly: core/net_guard

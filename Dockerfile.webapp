@@ -16,7 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.webapp.txt .
-RUN pip install --no-cache-dir -r requirements.webapp.txt
+# --require-hashes: pip refuses a file whose SHA-256 isn't in the list.
+# --only-binary: wheels only, so no library's own setup code runs here.
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements.webapp.txt
 
 COPY webapp/ ./webapp/
 # The bot's colour parser (no dependencies), so feed colours accept the same

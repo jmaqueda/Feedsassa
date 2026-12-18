@@ -1,0 +1,12 @@
+# The panel's direct libraries. requirements.webapp.txt is generated from this
+# file with exact versions and hashes; update it as requirements.in describes,
+# with requirements.webapp.in in the command.
+asyncpg
+fastapi
+httpx
+itsdangerous  # Starlette's signed session cookie
+jinja2
+python-dotenv
+python-multipart  # FastAPI's form fields
+starlette
+uvicorn

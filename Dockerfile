@@ -23,8 +23,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy requirements first for better caching
 COPY requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies.
+# --require-hashes: pip refuses a file whose SHA-256 isn't in the list.
+# --only-binary: wheels only, so no library's own setup code runs here.
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements.txt
 
 # Copy application code
 COPY bot.py .

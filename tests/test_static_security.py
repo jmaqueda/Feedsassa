@@ -16,7 +16,8 @@ the bot: the kind of rules a security linter (Bandit) and a secret scanner
 - Containers run as a non-root user, the bot and panel without capabilities
   and with no-new-privileges, the panel binds to 127.0.0.1 only, nothing is
   privileged, every image (base images, Compose, CI) is pinned by digest,
-  libraries are pinned, and Compose refuses to start without the secrets.
+  libraries are pinned with hashes that pip checks, and Compose refuses to
+  start without the secrets.
 - The CI workflow's token is read-only, no untrusted text reaches a shell,
   and its actions are pinned to commit SHAs (Dependabot updates them).
 - Templates escape everything except the legal pages' own HTML.
@@ -456,12 +457,24 @@ for dockerfile, user in (("Dockerfile", "botuser"), ("Dockerfile.webapp", "appus
     unpinned = [line for line in installs
                 if not re.search(r"-r requirements[\w.]*\.txt", line) and not re.search(r"\S+==\S+", line)]
     check(installs and not unpinned, f"{dockerfile} installs only pinned libraries" + report(unpinned))
+    unchecked = [line for line in installs if "--require-hashes" not in line or "--only-binary :all:" not in line]
+    check(installs and not unchecked, f"{dockerfile}: pip checks every file's hash and runs no library's setup code"
+          + report(unchecked))
 check(bases["Dockerfile"] == bases["Dockerfile.webapp"], "both images build on the same base (one Python for both)")
 check(re.search(r"useradd --uid 1000\b", text("Dockerfile")), "the bot's user is UID 1000 (the setup scripts chown to it)")
 for req in ("requirements.txt", "requirements.webapp.txt"):
-    entries = [line.split("#")[0].strip() for line in text(req).splitlines() if line.split("#")[0].strip()]
-    loose = [e for e in entries if not re.fullmatch(r"[A-Za-z0-9_.\-\[\],]+==[A-Za-z0-9_.+\-]+", e)]
-    check(entries and not loose, f"{req}: all {len(entries)} libraries pinned with ==" + report(loose))
+    joined = text(req).replace("\\\n", " ")  # a library's hashes follow on continued lines
+    entries = [line.split("#")[0].strip() for line in joined.splitlines() if line.split("#")[0].strip()]
+    loose = [e.split()[0] for e in entries
+             if not re.fullmatch(r"[A-Za-z0-9_.\-]+==[A-Za-z0-9_.+\-]+(\s+--hash=sha256:[0-9a-f]{64})+", e)]
+    check(entries and not loose, f"{req}: all {len(entries)} libraries pinned with == and SHA-256 hashes"
+          + report(loose))
+    pinned = {re.sub(r"[-_.]+", "-", e.split("==")[0]).lower() for e in entries}
+    source = req.replace(".txt", ".in")
+    direct = {re.sub(r"[-_.]+", "-", re.match(r"[\w.-]+", line)[0]).lower()
+              for line in text(source).splitlines() if line.strip() and not line.startswith("#")}
+    check(direct and direct <= pinned, f"{req} has every library {source} names ({len(direct)})"
+          + report(sorted(direct - pinned)))
 
 compose = text("docker-compose.yml")
 body = "\n".join(line for line in compose.splitlines() if not line.lstrip().startswith("#"))
