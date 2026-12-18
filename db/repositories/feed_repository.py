@@ -90,10 +90,19 @@ class FeedRepository(BaseRepository):
                 )
         return Feed.from_record(row)
 
+    # The columns update_feed may set: what /feeds changes. Its keyword names
+    # become column names in the SQL (the values are parameters), so anything
+    # else is refused rather than written into the query.
+    UPDATABLE_COLUMNS = frozenset({"name", "feed_url", "channel_id", "avatar_url", "color",
+                                   "max_items", "embed_template", "enabled"})
+
     async def update_feed(self, feed_id: int, **kwargs) -> Optional[Feed]:
-        """Update a feed."""
+        """Update a feed's UPDATABLE_COLUMNS; any other name raises ValueError."""
         if not kwargs:
             return await self.get_feed(feed_id)
+        unknown = set(kwargs) - self.UPDATABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"update_feed can't set {', '.join(sorted(unknown))}")
 
         # Handle embed_template JSON conversion
         if 'embed_template' in kwargs and kwargs['embed_template'] is not None:
@@ -281,10 +290,10 @@ class FeedRepository(BaseRepository):
     async def cleanup_old_entries(self, guild_id: int, days: int = 7) -> int:
         """Remove entries older than specified days. Returns count deleted."""
         result = await self.execute(
-            f"""DELETE FROM posted_entries
+            """DELETE FROM posted_entries
                WHERE guild_id = $1
-               AND posted_at < NOW() - INTERVAL '{days} days'""",
-            guild_id
+               AND posted_at < NOW() - make_interval(days => $2)""",
+            guild_id, int(days)
         )
         # Parse "DELETE N" to get count
         try:

@@ -2,8 +2,9 @@
 # Tests section runs them by hand: all of them in the bot image, then the panel
 # test in the webapp image against a throwaway PostgreSQL. Then pip-audit checks
 # both images' libraries for known vulnerabilities, also every Monday, so a new
-# advisory shows up without a push. Every value below is a dummy, so the
-# workflow needs no repository secrets.
+# advisory shows up without a push, and pyflakes (through flake8) looks for
+# undefined names, unused imports and similar mistakes. Every value below is a
+# dummy, so the workflow needs no repository secrets.
 name: Tests
 
 on:
@@ -119,3 +120,10 @@ jobs:
             echo "::endgroup::"
           done
           exit $status
+
+      # pyflakes' checks (F: undefined names, unused imports and variables,
+      # f-strings without values, ...) through flake8, which honours the
+      # `# noqa` on test_panel_feeds.py's import of fastapi. No style checks.
+      - name: Lint (pyflakes)
+        if: ${{ !cancelled() }}
+        run: pipx run flake8==7.5.0 --select=F bot.py core cogs db webapp deploy scripts tests

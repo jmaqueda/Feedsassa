@@ -1,9 +1,11 @@
 """The web panel's feed routes against a real Postgres: the dashboard, saving
 and creating feeds (category filter, colour, Videos checkbox), the Log entries
 they write, fields that can't be set from the panel (crosspost, webhook URL,
-bot name), the bot owner's list of the servers the bot is in, and the
+bot name), the bot owner's list of the servers the bot is in, the
 feeds-per-server limit (also the bot's FeedRepository.create_feed, at the
-same moment as the panel).
+same moment as the panel), and logging in: the OAuth state, the session
+cookie's flags, refused cookies, and every changing route refused without a
+login or for another server's admin.
 
 It needs the webapp image (FastAPI) and a Postgres server it may create a
 database on. It creates its own throwaway database, loads db/schema.sql into
@@ -28,6 +30,7 @@ import os
 import re
 import secrets
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -288,6 +291,202 @@ try:
                   "no proxy header (the health check): served")
         finally:
             m.HTTPS_ONLY, m._BASE_ORIGIN = saved
+
+        print("login: the OAuth state is one-time and bound to the session (RFC 9700)")
+        import subprocess
+        import types
+        from urllib.parse import parse_qs, urlsplit
+
+        import httpx
+        from webapp.routes import auth as auth_routes
+
+        DISCORD = []
+
+        class FakeDiscord:
+            """Discord's side of the login (token exchange, user, servers),
+            in place of the login route's httpx.AsyncClient."""
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, data=None, **k):
+                DISCORD.append(("POST", url, dict(data or {})))
+                return httpx.Response(200, json={"access_token": "fake"}, request=httpx.Request("POST", url))
+
+            async def get(self, url, **k):
+                DISCORD.append(("GET", url, None))
+                body = ({"id": "1", "username": "c", "avatar": None} if url.endswith("/users/@me")
+                        else [{"id": str(GID), "name": "g", "icon": None, "permissions": "8"}])
+                return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+        def fresh_session():
+            c.cookies.clear()
+
+        def not_logged_in(r):
+            """401 from a route, or a page sending the visitor to /login."""
+            return r.status_code == 401 or (r.status_code in (302, 303, 307)
+                                            and r.headers.get("location") == "/login")
+
+        def start_login():
+            """/auth/discord: the state it sends to Discord, and the response."""
+            r = c.get("/auth/discord", follow_redirects=False)
+            query = parse_qs(urlsplit(r.headers.get("location", "")).query)
+            return query.get("state", [""])[0], r, query
+
+        def callback(**params):
+            r = c.get("/auth/callback", params=params, follow_redirects=False)
+            return r.headers.get("location", "")
+
+        real_httpx, auth_routes.httpx = auth_routes.httpx, types.SimpleNamespace(AsyncClient=FakeDiscord)
+        try:
+            fresh_session()
+            state, r, query = start_login()
+            check(r.status_code in (302, 307) and r.headers["location"].startswith(
+                  "https://discord.com/api/oauth2/authorize?")
+                  and query.get("redirect_uri") == ["http://localhost:8081/auth/callback"]
+                  and query.get("scope") == ["identify guilds"], "/auth/discord sends the visitor to Discord")
+            check(len(state) >= 22 and state != start_login()[0], "with a new random state each time")
+            cookie_header = r.headers.get("set-cookie", "").lower()
+            check(cookie_header.startswith("session=") and "httponly" in cookie_header
+                  and "samesite=lax" in cookie_header and "path=/" in cookie_header
+                  and "max-age=604800" in cookie_header,
+                  "session cookie: HttpOnly, SameSite=Lax, 7 days (OWASP ASVS 3.4.2, 3.4.3)")
+            check("secure" not in cookie_header, "an http WEBAPP_BASE_URL: not Secure (the browser would drop it)")
+
+            fresh_session()
+            state, _, _ = start_login()
+            check(callback(code="abc", state="wrong") == "/login?error=invalid_state" and not DISCORD,
+                  "a wrong state: refused, Discord isn't asked")
+            check(callback(code="abc", state=state) == "/login?error=invalid_state" and not DISCORD,
+                  "and the state is spent by that try: the right one is refused after it")
+            start_login()
+            check(callback(code="abc") == "/login?error=invalid_state" and not DISCORD, "no state: refused")
+            fresh_session()
+            check(callback(code="abc", state=state) == "/login?error=invalid_state" and not DISCORD,
+                  "a session that never started a login: refused")
+            fresh_session()
+            theirs, _, _ = start_login()
+            fresh_session()
+            start_login()
+            check(callback(code="abc", state=theirs) == "/login?error=invalid_state" and not DISCORD,
+                  "another session's state: refused (a login link can't be planted on someone)")
+            check(callback(error="access_denied") == "/login?error=access_denied" and not DISCORD,
+                  "cancelled at Discord: back to the login page")
+
+            fresh_session()
+            state, _, _ = start_login()
+            check(callback(code="abc", state=state) == "/guilds", "the right state: logged in, sent to /guilds")
+            token_call = DISCORD[0]
+            check(token_call[0] == "POST" and token_call[2].get("code") == "abc"
+                  and token_call[2].get("redirect_uri") == "http://localhost:8081/auth/callback"
+                  and [d[1].rsplit("/", 1)[-1] for d in DISCORD[1:]] == ["@me", "guilds"],
+                  "Discord was asked: the code exchanged, then the user and their servers")
+            check(c.get(f"/guild/{GID}", follow_redirects=False).status_code == 200, "and the server page opens")
+            asked = len(DISCORD)
+            check(callback(code="abc", state=state) == "/login?error=invalid_state" and len(DISCORD) == asked,
+                  "the same state again: refused (used once)")
+            out = c.get("/logout", follow_redirects=False)
+            after = c.get(f"/guild/{GID}", follow_redirects=False)
+            check(out.headers.get("location") == "/login" and not_logged_in(after),
+                  "logout ends the session: %s %s, then %s" % (out.status_code, out.headers.get("location"),
+                                                                 after.status_code))
+        finally:
+            auth_routes.httpx = real_httpx
+
+        print("session cookies the panel refuses")
+
+        class OldSigner(TimestampSigner):
+            def get_timestamp(self):
+                return int(time.time()) - 8 * 86400
+
+        payload = base64.b64encode(json.dumps(session).encode())
+        good = TimestampSigner(os.environ["WEBAPP_SECRET_KEY"]).sign(payload).decode()
+        for what, value in (("signed with another key", TimestampSigner("not-the-key").sign(payload).decode()),
+                            ("changed after signing", good.replace(good.split(".")[0], base64.b64encode(
+                                json.dumps({"user": dict(session["user"], id="42", is_owner=True)}).encode()
+                            ).decode(), 1)),
+                            ("older than 7 days", OldSigner(os.environ["WEBAPP_SECRET_KEY"]).sign(payload).decode()),
+                            ("not a cookie at all", "garbage")):
+            c.cookies.clear()
+            c.cookies.set("session", value)
+            check(not_logged_in(c.get(f"/guild/{GID}", follow_redirects=False)), f"{what}: not logged in")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "probe.py"
+            probe.write_text(
+                "import sys\nsys.path.insert(0, sys.argv[1])\n"
+                "from starlette.testclient import TestClient\nimport webapp.main as m\n"
+                "r = TestClient(m.app, base_url='https://panel.example').get('/auth/discord', follow_redirects=False)\n"
+                "print(r.headers.get('set-cookie', ''))\nprint(r.headers.get('location', ''))\n",
+                encoding="utf-8")
+            out = subprocess.run([sys.executable, str(probe), str(REPO)], capture_output=True, text=True, timeout=60,
+                                 env=dict(os.environ, WEBAPP_BASE_URL="https://panel.example"))
+        lines = out.stdout.lower().splitlines()
+        check(len(lines) == 2 and "secure" in lines[0] and "httponly" in lines[0] and "samesite=lax" in lines[0]
+              and "redirect_uri=https://panel.example/auth/callback" in lines[1],
+              "an https WEBAPP_BASE_URL: the session cookie is Secure too (ASVS 3.4.1)"
+              + ("" if out.returncode == 0 else ": " + out.stderr[-300:]))
+
+        print("every route that changes something needs a login and that server")
+
+        def table_state():
+            return [[tuple(r) for r in run(f"SELECT * FROM {t} ORDER BY 1", fetch=True)]
+                    for t in ("guilds", "feeds", "bot_events", "feedback", "feedback_messages",
+                              "feed_monitor_channels")]
+
+        PARAMS = {"guild_id": GID, "feed_id": ids["WithCats"], "feedback_id": 1, "message_id": 1}
+        PUBLIC = {"/", "/login", "/auth/discord", "/auth/callback", "/logout", "/privacy", "/terms"}
+
+        def app_routes(entries):
+            """The app's routes; FastAPI 0.165 wraps each included router
+            (none has a prefix)."""
+            for route in entries:
+                inner = getattr(route, "original_router", None)
+                if inner is not None:
+                    yield from app_routes(inner.routes)
+                elif getattr(route, "methods", None):
+                    yield route
+
+        routes = [(method, re.sub(r"\{(\w+)\}", lambda mt: str(PARAMS[mt.group(1)]), route.path))
+                  for route in app_routes(m.app.routes) for method in sorted(route.methods)
+                  if method != "HEAD" and route.path not in PUBLIC]
+        writes = [(meth, p) for meth, p in routes if meth != "GET"]
+        check(len(writes) >= 9 and all(meth == "POST" for meth, _ in writes),
+              f"{len(writes)} routes change something, all POST (a link or image can't trigger one)")
+        fields = dict(form("Anon"), status="resolved", message="hi", admin_note="x", categories="", videos="on")
+        before, bot_calls = table_state(), (len(POST_LATEST["calls"]), AUTH["ok"])
+        stranger = {"user": {"id": "3", "username": "s", "avatar": None, "is_owner": False,
+                             "guilds": [{"id": "1234", "name": "elsewhere", "icon": None}]}}
+        for who, value, expected in (
+                ("not logged in", None, {401, "to /login"}),
+                ("an admin of another server", TimestampSigner(os.environ["WEBAPP_SECRET_KEY"]).sign(
+                    base64.b64encode(json.dumps(stranger).encode())).decode(), {403})):
+            c.cookies.clear()
+            if value:
+                c.cookies.set("session", value)
+            answers = {}
+            for meth, path in routes:
+                if who != "not logged in" and not path.startswith(f"/guild/{GID}"):
+                    continue  # the URL check is for any logged-in user
+                if path == "/api/validate/feed-url":
+                    r = c.post(path, json={"url": "https://example.com/f"}, follow_redirects=False)
+                else:
+                    r = c.request(meth, path, data=fields if meth == "POST" else None, follow_redirects=False)
+                answers[f"{meth} {path}"] = ("to /login" if r.status_code in (302, 303, 307)
+                                             and r.headers.get("location") == "/login" else r.status_code)
+            wrong = {k: v for k, v in answers.items() if v not in expected}
+            check(len(answers) >= 9 and not wrong, f"{who}: all {len(answers)} routes answer "
+                  f"{' or '.join(map(str, sorted(expected, key=str)))}"
+                  + (f", except {wrong}" if wrong else ""))
+        check(table_state() == before and (len(POST_LATEST["calls"]), AUTH["ok"]) == bot_calls,
+              "and nothing changed: no rows, no Log entries, the bot wasn't asked to post")
+        c.cookies.clear()
+        c.cookies.set("session", cookie)
 
         print("input checks")
         before = run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0]
@@ -646,7 +845,7 @@ try:
         page = c.get(f"/guild/{GID}").text
         forms = re.findall(r'action="/guild/%d/feeds/(\d+)/post-latest"' % GID, page)
         check(len(forms) == len(run("SELECT id FROM feeds", fetch=True)), "a Post latest button on every feed")
-        check(f'data-confirm="Post the newest entry of WithCats in its channel now?"' in page,
+        check('data-confirm="Post the newest entry of WithCats in its channel now?"' in page,
               "it asks first (the post is public); the name is in a data- attribute, not the script")
         wid = ids["WithCats"]
         POST_LATEST["reply"] = {"ok": True, "title": "Free game <b>now</b>",

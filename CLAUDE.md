@@ -110,6 +110,8 @@ project label) and build cache older than a week after each update.
 Both images pin every Python library, dependencies included (`requirements.txt`,
 `requirements.webapp.txt`: a `pip freeze`, so builds are repeatable); update
 them as their header comments say, and the CI's pip-audit step checks both.
+The CI also runs pyflakes' checks (`flake8==7.5.0 --select=F`, no style
+rules) over the code and tests.
 The webapp image builds `webapp/static/tailwind.css` with the Tailwind CLI
 pinned in `Dockerfile.webapp` (version plus checksums; change them together).
 The checked-in copy is that build's output, for running the panel without
@@ -166,6 +168,11 @@ out of the built image (`docker create`, then `docker cp`).
   pass the limit together. The panel keeps copies
   (`webapp.feed_rules.MAX_FEEDS_PER_GUILD`, `feed_limit_text`);
   `test_panel_template.py` checks the limits match.
+- **SQL takes values as parameters** (`$1`, `$2`), never in the query text.
+  `FeedRepository.update_feed` turns its keyword names into column names, so
+  it accepts only `UPDATABLE_COLUMNS` (ValueError otherwise): a new column
+  that /feeds edits goes there too. `test_static_security.py` lists the few
+  helpers that build query text (`BUILDS_SQL`).
 - **Disabled feeds stay cached**: the cog loads feeds with
   `get_guild_feeds(..., enabled_only=False)`; the poll loop skips disabled
   feeds itself. (The repository's default is enabled-only.)
@@ -538,11 +545,29 @@ removed from a previous owner server; the bot API's server list),
 refused channels, failed sends, the startup check, real GUILD_CREATE /
 GUILD_DELETE payloads through discord.py),
 `test_help.py` (/help's link buttons: Support server only for a valid
-SUPPORT_SERVER_URL, one warning per invalid value, at most 5 per row).
+SUPPORT_SERVER_URL, one warning per invalid value, at most 5 per row),
+`test_integrity.py` (every file compiles, every bot module imports, every
+`self.<name>` in the four feed cog files and every `cog.<name>` its callers
+use is FeedCog's, no name defined in two of its parts, `FeedCog.<name>` in
+the docs exists, the panel calls only bot API routes the bot has, CLAUDE.md's
+Layout paths exist), `test_static_security.py` (read from the files, nothing
+runs: no eval, pickle, shell, disabled TLS checks, `random` or assert checks,
+requests with a timeout; SQL text built only in its `BUILDS_SQL` list and
+update_feed's column allowlist; log calls don't print secret-named values
+(`LOGS_REVIEWED` for reviewed ones); a secret scan of the files git would
+track, never `.env`, naming file, line and kind only; `.env.example`
+placeholders; ignore files; non-root images, pinned libraries and images,
+127.0.0.1 ports, Compose's `:?` secrets; the CI token read-only and no event
+text in a step; templates escape all but the legal pages' HTML). A new
+exception to one of its rules goes in its list with the reason.
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, adult filter, Log
 entries, scalar templates, Post latest, the owner's server list, the footer's
 Support server link, security headers, input checks, the feed limit, also
-with the panel and the bot's repository adding at the same moment) runs in
+with the panel and the bot's repository adding at the same moment; logging
+in: the OAuth state is random, one-time and bound to the session, the session
+cookie is HttpOnly, SameSite=Lax, 7 days and Secure under https, forged,
+changed or expired cookies are refused, and every changing route refuses
+visitors without a login or from another server; Discord's side is faked) runs in
 the webapp image against a Postgres it can
 create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
