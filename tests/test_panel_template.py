@@ -2,11 +2,11 @@
 same number of feeds per server, refuses the same sites without feeds, and its
 page templates keep template values out of inline JavaScript.
 
-The panel image doesn't include the bot's code, so webapp.main keeps its own
-copy (_new_feed_template) of core.feeds_config.new_feed_template, which the
-/feeds add flow uses. This catches the two drifting apart. The panel's function
-is read from webapp/main.py's source, so the test runs in the bot image like the
-others.
+The panel image doesn't include the bot's code, so webapp.feed_rules keeps its
+own copy (_new_feed_template) of core.feeds_config.new_feed_template, which the
+/feeds add flow uses, and of the feed limit and the refused sites. This catches
+them drifting apart. The panel's copies are read from webapp/feed_rules.py's
+source, so the test runs in the bot image like the others.
 
 CLAUDE.md: template values never go into inline JavaScript (<script> blocks or
 on...= handlers); they go in data- attributes.
@@ -25,13 +25,16 @@ sys.path.insert(0, str(REPO))
 
 from core.feeds_config import MAX_FEEDS_PER_GUILD, ended_feed_text, new_feed_template
 
+# The panel's copies of the bot's feed rules.
+PANEL_COPIES = REPO / "webapp" / "feed_rules.py"
+
 
 def panel_function(name, **namespace):
-    """Compile one top-level function of webapp/main.py on its own (the bot image
-    has no FastAPI to import the module with)."""
-    tree = ast.parse((REPO / "webapp" / "main.py").read_text(encoding="utf-8"))
+    """Compile one top-level function of webapp/feed_rules.py on its own (the bot
+    image has no FastAPI to import the panel with)."""
+    tree = ast.parse(PANEL_COPIES.read_text(encoding="utf-8"))
     node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "webapp/main.py", "exec"), namespace)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "webapp/feed_rules.py", "exec"), namespace)
     return namespace[name]
 
 
@@ -64,7 +67,7 @@ for url in ("https://www.reddit.com/r/anime/new.rss", "http://OLD.Reddit.com./r/
           else "%r differs: panel %r, bot %r" % (url, mine, theirs))
 
 print("feeds per server: panel vs /feeds")
-tree = ast.parse((REPO / "webapp" / "main.py").read_text(encoding="utf-8"))
+tree = ast.parse(PANEL_COPIES.read_text(encoding="utf-8"))
 panel_limit = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                    and any(getattr(t, "id", None) == "MAX_FEEDS_PER_GUILD" for t in n.targets))
 check(panel_limit == MAX_FEEDS_PER_GUILD == 50,
@@ -72,7 +75,7 @@ check(panel_limit == MAX_FEEDS_PER_GUILD == 50,
 from core.feeds_config import feed_limit_text
 func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "feed_limit_text")
 space = {"MAX_FEEDS_PER_GUILD": panel_limit}
-exec(compile(ast.Module(body=[func], type_ignores=[]), "webapp/main.py", "exec"), space)
+exec(compile(ast.Module(body=[func], type_ignores=[]), "webapp/feed_rules.py", "exec"), space)
 check(space["feed_limit_text"](50) == feed_limit_text(50),
       "the panel says the same as /feeds at the limit: %s" % space["feed_limit_text"](50))
 lock = [n.value.value for n in tree.body if isinstance(n, ast.Assign)

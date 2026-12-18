@@ -113,23 +113,3 @@ document.querySelectorAll('form[data-confirm]').forEach(form => {
     if (!confirm(form.dataset.confirm)) event.preventDefault();
   });
 });
-
-// The feed list scrolls inside its card. Opening a feed near its bottom edge
-// would leave the form out of sight, so bring the opened feed into view. Its
-// position is kept when the page comes back to itself: a reload, Back, or a
-// form (Save, Disable, ...); coming from another page starts at the top.
-const feedList = document.getElementById('feed-list');
-if (feedList) {
-  feedList.querySelectorAll('details').forEach(feed => {
-    feed.addEventListener('toggle', () => {
-      if (feed.open) feed.scrollIntoView({block: 'nearest'});
-    });
-  });
-  const key = 'feed-list:' + location.pathname;
-  addEventListener('pagehide', () => sessionStorage.setItem(key, feedList.scrollTop));
-  const entry = performance.getEntriesByType('navigation')[0];
-  const fromItself = document.referrer.split(/[?#]/)[0] === location.origin + location.pathname;
-  if ((entry && entry.type !== 'navigate') || fromItself) {
-    feedList.scrollTop = Number(sessionStorage.getItem(key)) || 0;
-  }
-}

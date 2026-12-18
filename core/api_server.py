@@ -25,7 +25,7 @@ from aiohttp import web
 
 log = logging.getLogger("tausendsassa.api")
 
-# The panel sends BOT_API_SECRET in this header (webapp.main._bot_api_headers).
+# The panel sends BOT_API_SECRET in this header (webapp.common._bot_api_headers).
 SECRET_HEADER = "X-Bot-Api-Secret"
 
 # ── Simple in-memory cache ───────────────────────────────────────────────

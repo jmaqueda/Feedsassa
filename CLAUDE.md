@@ -50,8 +50,20 @@ db/migrations/         001 drop removed-feature tables (optional), 002 bot_event
                        004 clear feeds.webhook_url, drop analytics,
                        005 drop guild_timezones and entry_hashes (optional)
 db/repositories/       per-table query classes (feeds, feedback, events, ...)
-webapp/main.py         FastAPI panel: OAuth2, dashboard, feed/feedback routes,
-                       Log card, legal pages (webapp/legal.py), security headers
+webapp/main.py         the FastAPI panel's app (uvicorn runs webapp.main:app):
+                       database pool, sessions, security headers, /static, routers
+webapp/common.py       what the routes share: .env settings, the `webapp` logger,
+                       pool, templates, bot API client, admin re-check, Log
+                       entries, notices, channel checks. Routes use `common.pool`
+                       (the app opens it at startup), never an imported `pool`
+webapp/feed_rules.py   the panel's copies of the bot's feed rules (new-feed
+                       template, colour, categories, Videos, adult filter, feed
+                       limit, sites without feeds); imports no other panel module
+webapp/routes/         one APIRouter per area: auth.py (login, logout), servers.py
+                       (server list, a server's page), feeds.py (feed forms, Post
+                       latest, the feed URL check), feedback.py, settings.py
+                       (alerts channel), legal_pages.py (/privacy, /terms; their
+                       text is in webapp/legal.py)
 webapp/static/dashboard.js   the server page's script (no inline JavaScript)
 tests/                 standalone scripts: python tests/test_x.py <repo>
 deploy/setup-ubuntu.sh install/update on Ubuntu with a Cloudflare Tunnel
@@ -103,7 +115,7 @@ out of the built image (`docker create`, then `docker cp`).
   bot falls back to a legacy embed from an empty template.
 - **One colour per feed**: the effective colour is the `color` column, else
   `embed_template.color`, else `0x3498DB` (`FeedCog._feed_to_dict`,
-  `feeds_dashboard._feed_color`, `webapp.main.feed_color`). Writers keep both
+  `feeds_dashboard._feed_color`, `webapp.feed_rules.feed_color`). Writers keep both
   in sync: add/update in the cog copy the template colour into the column; the
   panel writes the column and the template's colour key.
 - **Category filter**: `embed_template.categories` (list, or comma string),
@@ -112,13 +124,13 @@ out of the built image (`docker create`, then `docker cp`).
   the panel changes only those keys (not `cv2`) and `color` in SQL.
 - **Videos setting**: `embed_template.video_followups`, absent = on, only
   `false` turns it off (`feeds_video.followups_on`; the panel's copy is
-  `webapp.main.feed_videos_on`). Off: no YouTube or X follow-up, the card keeps
+  `webapp.feed_rules.feed_videos_on`). Off: no YouTube or X follow-up, the card keeps
   its image, and YouTube channel feeds post cards instead of the player. GIF
   hosts (Imgur, Giphy, Tenor) are not affected. Set with the `/feeds` Videos
   button or the panel checkbox; Log wording "video follow-ups on/off".
 - **Adult filter**: `embed_template.adult_filter`, absent = on, only `false`
   turns it off (`feeds_adult.filter_on`; the panel's copy is
-  `webapp.main.feed_adult_filter_on`). An entry its site marks as adult is
+  `webapp.feed_rules.feed_adult_filter_on`). An entry its site marks as adult is
   still posted, but without pictures, GIF or video (`AdultContent` in
   `feeds_rss._create_embed`, `_adult` in the embed dict). An article that only
   embeds a marked YouTube video loses that video, not its picture. Marks, all
@@ -142,9 +154,9 @@ out of the built image (`docker create`, then `docker cp`).
   refuses too, and its server page shows a note instead of the Add feed form.
   Both count in the insert's transaction while holding the server's `guilds`
   row (`LOCK_GUILD_ROW`, `FOR NO KEY UPDATE`, in the repository and in
-  `webapp.main`), so adds at the same moment, from /feeds or the panel, can't
+  `webapp.feed_rules`), so adds at the same moment, from /feeds or the panel, can't
   pass the limit together. The panel keeps copies
-  (`webapp.main.MAX_FEEDS_PER_GUILD`, `feed_limit_text`);
+  (`webapp.feed_rules.MAX_FEEDS_PER_GUILD`, `feed_limit_text`);
   `test_panel_template.py` checks the limits match.
 - **Disabled feeds stay cached**: the cog loads feeds with
   `get_guild_feeds(..., enabled_only=False)`; the poll loop skips disabled
@@ -202,18 +214,19 @@ out of the built image (`docker create`, then `docker cp`).
 - **A feed posts only inside its own server**: `bot.get_channel()` searches
   every server, so the poller (`FeedCog._delivery_channel`, via `_guild_id_of`)
   rejects a channel of another server, and the panel only stores text channels
-  of the server being edited (`webapp.main._checked_channel`, via the bot API).
+  of the server being edited (`webapp.common._checked_channel`, via the bot API).
 - **Panel access is re-checked**: the session's server list is from login
   (7-day cookie); every server page and change asks the bot
   (`/api/bot/guild/{id}/admin/{user}`) whether the user is still an admin,
   falling back to the session list only if the bot can't answer (unreachable,
   or Discord's member lookup failed). The bot's "guild not found" refuses, and
   so does its 401 (BOT_API_SECRET refused): a wrong secret lasts, so it never
-  turns the re-check off (the bot owner isn't re-checked). The session key is
-  never public: `webapp.main._session_key` replaces an unset, blank or
-  `.env.example` placeholder WEBAPP_SECRET_KEY with a random one (error in
-  the log), and `.env.example` leaves both secrets empty, so Compose's `:?`
-  stops a copied file from starting.
+  turns the re-check off (the bot owner isn't re-checked;
+  `webapp.common._still_admin`). The session key is never public:
+  `webapp.common._session_key` replaces an unset, blank or `.env.example`
+  placeholder WEBAPP_SECRET_KEY with a random one (error in the log), and
+  `.env.example` leaves both secrets empty, so Compose's `:?` stops a copied
+  file from starting.
 - **The bot API needs a shared secret**: port 8090 isn't published, but every
   container on the Compose network reaches it (cloudflared too), and it can
   DM any user and post in any feed's channel. `core.api_server.require_secret`
@@ -223,9 +236,9 @@ out of the built image (`docker create`, then `docker cp`).
   request is refused and the bot logs an error at startup. A refusal is a
   warning with method, path (`raw_path`, still percent-encoded, so it can't
   forge log lines), address and why (no header, wrong, unset), never the
-  header's value. The panel sends it from `_bot_api_get` /
-  `_post_bot_api` (`_bot_api_headers`); on a 401 it warns, refuses server
-  pages to everyone but the bot owner (`_still_admin`), and otherwise works
+  header's value. The panel sends it from `_bot_api_get` / `_post_bot_api`
+  (`_bot_api_headers`, all in `webapp.common`); on a 401 it warns, refuses
+  server pages to everyone but the bot owner (`_still_admin`), and otherwise works
   as if the bot were unreachable (no channel list, "can't be reached" for
   Post latest and replies). Change the secret with `docker compose up -d`
   (both services), never one service alone. Compose
@@ -248,7 +261,7 @@ out of the built image (`docker create`, then `docker cp`).
   leave it behind (a failed removal is retried at the next start). The
   panel's server list page has the same list in a section shown only when
   the session is the owner's and its id is still `BOT_OWNER_ID`
-  (`webapp.main._is_bot_owner`); the panel asks the bot API
+  (`webapp.common._is_bot_owner`); the panel asks the bot API
   (`GET /api/bot/servers`) only then.
 - **Join/leave alerts for the owner** (`OWNER_ALERT_CHANNEL_ID`): the
   `OwnerAlerts` cog (`cogs/owner.py`, its own `on_guild_join` /
@@ -316,10 +329,11 @@ out of the built image (`docker create`, then `docker cp`).
   needs a login, allows only http(s) to public IPs, connects to the address it
   checked (`_public_addresses`; no second DNS lookup) and doesn't follow
   redirects. The create and edit routes accept only http(s) feed URLs
-  (`_feed_url_problem`; the bot checks addresses itself), and feedback status
-  only `FEEDBACK_STATUSES`. The panel serves no `/docs`, `/redoc` or
-  `/openapi.json`. Its stylesheet and script URLs carry a hash of the file
-  (`?v=`, `_static_version`), so browsers fetch the new one after an update.
+  (`_feed_url_problem`; the bot checks addresses itself; both in
+  `webapp/routes/feeds.py`), and feedback status only `FEEDBACK_STATUSES`.
+  The panel serves no `/docs`, `/redoc` or `/openapi.json`. Its stylesheet
+  and script URLs carry a hash of the file (`?v=`, `_static_version`), so
+  browsers fetch the new one after an update.
 - **Panel headers** (`webapp.main.security_headers`, every response): a CSP
   with `script-src 'self'` (no inline JavaScript or `on...=` handlers: the
   server page's script is `static/dashboard.js`, template values reach it
@@ -329,7 +343,8 @@ out of the built image (`docker create`, then `docker cp`).
   (one year, no subdomains), and a visitor who reached Cloudflare over plain
   http (`X-Forwarded-Proto` or `CF-Visitor`) gets a 308 to the same path on
   WEBAPP_BASE_URL's origin (never the Host header's). Tailwind reads
-  `dashboard.js` too (`@source` in `webapp/tailwind/input.css`).
+  `dashboard.js` and `webapp/routes/legal_pages.py` too (`@source` in
+  `webapp/tailwind/input.css`); a class only Python writes needs such a line.
 - **Post latest** (`FeedCog.post_latest`): posts the feed's newest entry that
   passes its category filter in its channel now, through `_post_cv2` /
   `_post_embeds` like the poller (image lookup, colour, Videos setting), so an
@@ -356,7 +371,7 @@ out of the built image (`docker create`, then `docker cp`).
 ## Web panel Log (`bot_events`)
 
 One table, written by the bot (`core/feed_events.record`) and the panel
-(`webapp.main._log_event`); each row has guild, feed (id + name), level
+(`webapp.common._log_event`); each row has guild, feed (id + name), level
 (info/warning/error), kind, message, actor (id, name) and source
 (bot/discord/panel). Kinds: `fetch_failing`, `fetch_recovered`,
 `delivery_failed`, `delivery_recovered`, `feed_auto_disabled`, `post_failed`,
@@ -386,7 +401,7 @@ to the bot user if webhooks are denied.
 - **RSS/Atom**: thumbnail from OpenGraph or media tags.
 - **Reddit** ended its RSS feeds on 13 November 2026. A `reddit.com` feed URL is
   refused when adding a feed or changing its address (`/feeds`, the panel and
-  its URL check: `feeds_config.ended_feed_text`, copied in `webapp.main`);
+  its URL check: `feeds_config.ended_feed_text`, copied in `webapp.feed_rules`);
   add other such sites there. A feed saved before that keeps failing to fetch,
   and can still be edited.
 - **Bluesky**: `feeds_thumbnails.find_gallery` (`get_image_urls()`) for all post
@@ -502,7 +517,7 @@ Docker through sudo on Linux, the summary, the Compose backup service, Python
 `test_legal.py`
 (/privacy and /terms take the LEGAL_* settings), `test_panel_template.py`
 (the panel's new-feed template, feed limit and refused sites match the bot's; reads
-`webapp/main.py`'s source), `test_commands.py` (slash commands are registered
+`webapp/feed_rules.py`'s source), `test_commands.py` (slash commands are registered
 for server installs and server channels only, not User Install or DMs),
 `test_owner.py` (/servers only in OWNER_GUILD_ID and only for BOT_OWNER_ID,
 removed from a previous owner server; the bot API's server list),
@@ -520,7 +535,11 @@ create and drop its own database on; it prints SKIPPED in the bot image or
 without `PANEL_TEST_DB_HOST` (commands in its docstring). It drives the panel
 with Starlette's TestClient, a session cookie signed with
 `itsdangerous.TimestampSigner(WEBAPP_SECRET_KEY)` and a fake bot API; do the
-same, on a throwaway database, for other panel routes that write.
+same, on a throwaway database, for other panel routes that write. It patches a
+setting on the module that reads it: `webapp.common` (BOT_OWNER_ID,
+BOT_API_BASE, BOT_API_SECRET), `webapp.main` (HTTPS_ONLY, `_BASE_ORIGIN`),
+`webapp.routes.feeds` (POST_LATEST_TIMEOUT); a name imported elsewhere is a
+copy, so patching it there changes nothing.
 
 ## Known limitations
 

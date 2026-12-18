@@ -177,7 +177,13 @@ try:
                       WEBAPP_SECRET_KEY="panel-test-secret", WEBAPP_BASE_URL="http://localhost:8081",
                       BOT_API_BASE=f"http://127.0.0.1:{api.server_address[1]}", LOG_LEVEL="WARNING",
                       SUPPORT_SERVER_URL="https://discord.gg/feedsassa")
+    # The app, and its security headers middleware's settings (HTTPS_ONLY, ...).
     import webapp.main as m
+    # Patch a setting on the module that reads it: the bot API, BOT_OWNER_ID and
+    # the access checks are in webapp.common, Post latest's timeout in the feeds
+    # routes, the bot's feed rules the panel copies in webapp.feed_rules.
+    from webapp import common, feed_rules
+    from webapp.routes import feeds as feed_routes
 
     def core(t):
         """The template without its colour key (checked separately)."""
@@ -254,7 +260,7 @@ try:
               and r.headers.get("referrer-policy") == "same-origin", "X-Frame-Options, nosniff, Referrer-Policy")
         check("<script>" not in r.text and "onsubmit=" not in r.text and "onclick=" not in r.text,
               "no inline JavaScript on the server page (the CSP would block it)")
-        check('src="/static/dashboard.js?v=%s"' % m._static_version("dashboard.js") in r.text,
+        check('src="/static/dashboard.js?v=%s"' % common._static_version("dashboard.js") in r.text,
               "its script is /static/dashboard.js, versioned")
         js = c.get("/static/dashboard.js")
         check(js.status_code == 200 and "form[data-confirm]" in js.text and "[data-tab]" in js.text,
@@ -345,28 +351,28 @@ try:
         check(notice_in(r.text) == "settings", "a refused alerts channel shows in the Server Settings card")
         r = c.post(f"/guild/{GID}/feeds", data=form("Bad", feed_url="ftp://x"), follow_redirects=True)
         check(notice_in(r.text) == "top", "a refused feed shows at the top of the page")
-        source = (REPO / "webapp" / "main.py").read_text(encoding="utf-8")
+        source = "\n".join(f.read_text(encoding="utf-8") for f in sorted((REPO / "webapp").rglob("*.py")))
         template = (REPO / "webapp" / "templates" / "dashboard.html").read_text(encoding="utf-8")
         cards = set(re.findall(r'anchor="#([\w-]+)"', source))
         check(cards and all(f"notice('{card}')" in template and f'id="{card}"' in template for card in cards),
               "every card a notice can jump to shows it: %s" % sorted(cards))
-        real_owner = m.BOT_OWNER_ID
+        real_owner = common.BOT_OWNER_ID
         try:
-            m.BOT_OWNER_ID = 42
+            common.BOT_OWNER_ID = 42
             former = {"id": "43", "username": "f", "is_owner": True, "guilds": []}
-            check(asyncio.run(m._still_admin(GID, former)) is False,
+            check(asyncio.run(common._still_admin(GID, former)) is False,
                   "a former bot owner's session (BOT_OWNER_ID changed) gets no server it isn't an admin of")
-            check(asyncio.run(m._still_admin(GID, dict(former, id="42"))) is True,
+            check(asyncio.run(common._still_admin(GID, dict(former, id="42"))) is True,
                   "the current bot owner does")
         finally:
-            m.BOT_OWNER_ID = real_owner
+            common.BOT_OWNER_ID = real_owner
 
         print("at most MAX_FEEDS_PER_GUILD feeds per server")
         have = run("SELECT count(*) FROM feeds WHERE guild_id=$1", GID, fetch=True)[0][0]
         check(f'action="/guild/{GID}/feeds"' in c.get(f"/guild/{GID}").text, "%d feeds: the Add feed form is there" % have)
         run("INSERT INTO feeds (guild_id, name, feed_url, channel_id) "
             "SELECT $1, 'Filler ' || i, 'https://example.com/' || i, 5 FROM generate_series(1, $2) i",
-            GID, m.MAX_FEEDS_PER_GUILD - have)
+            GID, feed_rules.MAX_FEEDS_PER_GUILD - have)
         page = c.get(f"/guild/{GID}").text
         check(f'action="/guild/{GID}/feeds"' not in page and "50 is the most a server can have" in page,
               "50 feeds: a note instead of the form")
@@ -387,7 +393,7 @@ try:
                 repo = FeedRepository(bot_pool)
                 return await asyncio.gather(*(
                     repo.create_feed(GID, {"name": f"BotRace{i}", "feed_url": "https://example.com/b",
-                                           "channel_id": 5}, max_feeds=m.MAX_FEEDS_PER_GUILD)
+                                           "channel_id": 5}, max_feeds=feed_rules.MAX_FEEDS_PER_GUILD)
                     for i in range(n)), return_exceptions=True)
             finally:
                 await bot_pool.close()
@@ -491,11 +497,11 @@ try:
         run("UPDATE feeds SET channel_id=99 WHERE name='Orphan'")
         c.post(f"/guild/{GID}/feeds/{ids['Orphan']}/toggle", follow_redirects=False)
         check(enabled("Orphan") is False, "disabling is never refused")
-        real_base, m.BOT_API_BASE = m.BOT_API_BASE, "http://127.0.0.1:9"
+        real_base, common.BOT_API_BASE = common.BOT_API_BASE, "http://127.0.0.1:9"
         try:
             c.post(f"/guild/{GID}/feeds/{ids['Orphan']}/toggle", follow_redirects=False)
         finally:
-            m.BOT_API_BASE = real_base
+            common.BOT_API_BASE = real_base
         check(enabled("Orphan") is True, "bot unreachable (can't tell): enabled as before")
         run("DELETE FROM feeds WHERE name='Orphan'")
         c.post(f"/guild/{GID}/feeds/{ids['NoTemplate']}/delete", follow_redirects=False)
@@ -662,38 +668,38 @@ try:
         check("WithCats: Nothing was posted: none of its 3 entries is in its categories (anime)." in r.text
               and len(events()) == n, "nothing posted: says why, no Log entry")
 
-        real_base, m.BOT_API_BASE = m.BOT_API_BASE, "http://127.0.0.1:9"
+        real_base, common.BOT_API_BASE = common.BOT_API_BASE, "http://127.0.0.1:9"
         try:
             r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=True)
         finally:
-            m.BOT_API_BASE = real_base
+            common.BOT_API_BASE = real_base
         check("the bot can&#39;t be reached, so nothing was posted" in r.text and len(events()) == n,
               "bot unreachable: says so, no Log entry")
 
         print("bot API secret: the panel sends BOT_API_SECRET")
-        check(m.BOT_API_SECRET == BOT_SECRET and AUTH["ok"] > 0 and AUTH["refused"] == [],
+        check(common.BOT_API_SECRET == BOT_SECRET and AUTH["ok"] > 0 and AUTH["refused"] == [],
               "read from BOT_API_SECRET, and sent with every request so far (%d)" % AUTH["ok"])
         panel_log = []
         catcher = logging.Handler(logging.WARNING)
         catcher.emit = lambda record: panel_log.append(record.getMessage())
-        m.log.addHandler(catcher)
+        common.log.addHandler(catcher)
         calls = len(POST_LATEST["calls"])
         owner_user = dict(session["user"], id="42", username="o", is_owner=True)
         try:
             for what, value in (("a wrong secret", "not-the-bot-api-secret"), ("no secret", "")):
-                real_secret, m.BOT_API_SECRET = m.BOT_API_SECRET, value
+                real_secret, common.BOT_API_SECRET = common.BOT_API_SECRET, value
                 panel_log.clear()
                 try:
                     page = c.get(f"/guild/{GID}")
                     r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=False)
-                    posted = asyncio.run(m._post_bot_api(f"/api/bot/guild/{GID}/feeds/{wid}/post-latest",
-                                                         {"actor_id": "1", "actor_name": "c"}))
+                    posted = asyncio.run(common._post_bot_api(f"/api/bot/guild/{GID}/feeds/{wid}/post-latest",
+                                                              {"actor_id": "1", "actor_name": "c"}))
                     # The access check alone: another TestClient can't share this one's database pool.
-                    real_owner, m.BOT_OWNER_ID = m.BOT_OWNER_ID, 42  # owner_user is BOT_OWNER_ID
-                    owner_ok = asyncio.run(m._still_admin(GID, owner_user))
+                    real_owner, common.BOT_OWNER_ID = common.BOT_OWNER_ID, 42  # owner_user is BOT_OWNER_ID
+                    owner_ok = asyncio.run(common._still_admin(GID, owner_user))
                 finally:
-                    m.BOT_API_SECRET = real_secret
-                    m.BOT_OWNER_ID = real_owner
+                    common.BOT_API_SECRET = real_secret
+                    common.BOT_OWNER_ID = real_owner
                 check(page.status_code == 403 and r.status_code == 403
                       and f"GET /api/bot/guild/{GID}/admin/1" in AUTH["refused"],
                       "%s: the bot refuses the admin check (401), so the server's pages are refused (403), "
@@ -709,14 +715,14 @@ try:
                       "%s: the panel warns about BOT_API_SECRET, never with its value: %s" % (what, panel_log[-1:]))
                 AUTH["refused"].clear()
         finally:
-            m.log.removeHandler(catcher)
+            common.log.removeHandler(catcher)
 
-        real_timeout, m.POST_LATEST_TIMEOUT = m.POST_LATEST_TIMEOUT, 0.5
+        real_timeout, feed_routes.POST_LATEST_TIMEOUT = feed_routes.POST_LATEST_TIMEOUT, 0.5
         POST_LATEST["delay"], POST_LATEST["reply"] = 2, {"ok": True, "title": "Late", "message": "Posted “Late”."}
         try:
             r = c.post(f"/guild/{GID}/feeds/{wid}/post-latest", follow_redirects=True)
         finally:
-            m.POST_LATEST_TIMEOUT, POST_LATEST["delay"] = real_timeout, 0
+            feed_routes.POST_LATEST_TIMEOUT, POST_LATEST["delay"] = real_timeout, 0
         check("still working on it" in r.text and "may still post the entry" in r.text
               and "nothing was posted" not in r.text,
               "the bot took the request but is slow: says it may still post, not 'nothing was posted'")
@@ -749,7 +755,7 @@ try:
         r = c.get("/guilds")
         check(r.status_code == 200 and 'id="bot-servers"' not in r.text and len(SERVER_CALLS) == asked,
               "an admin who isn't the bot owner: no section, and the bot isn't asked")
-        real_owner, m.BOT_OWNER_ID = m.BOT_OWNER_ID, 42
+        real_owner, common.BOT_OWNER_ID = common.BOT_OWNER_ID, 42
         try:
             owner = dict(session["user"], id="42", username="o", is_owner=True)
             r = guilds_page(owner)
@@ -769,19 +775,19 @@ try:
                               ("BOT_OWNER_ID's id without the owner mark", dict(owner, is_owner=False))):
                 r = guilds_page(user)
                 check('id="bot-servers"' not in r.text and len(SERVER_CALLS) == asked, who + ": hidden, bot not asked")
-            m.BOT_OWNER_ID = 0
+            common.BOT_OWNER_ID = 0
             r = guilds_page(dict(owner, id="0"))
             check('id="bot-servers"' not in r.text, "BOT_OWNER_ID unset: nobody gets it")
-            m.BOT_OWNER_ID = 42
-            real_base, m.BOT_API_BASE = m.BOT_API_BASE, "http://127.0.0.1:9"
+            common.BOT_OWNER_ID = 42
+            real_base, common.BOT_API_BASE = common.BOT_API_BASE, "http://127.0.0.1:9"
             try:
                 r = guilds_page(owner)
             finally:
-                m.BOT_API_BASE = real_base
+                common.BOT_API_BASE = real_base
             check('id="bot-servers"' in r.text and "The bot isn't answering right now" in r.text,
                   "bot unreachable: the owner is told, the page still loads")
         finally:
-            m.BOT_OWNER_ID = real_owner
+            common.BOT_OWNER_ID = real_owner
 
         print("stylesheet: its URL changes when the file does")
         css = (REPO / "webapp" / "static" / "tailwind.css").read_bytes()
@@ -792,39 +798,39 @@ try:
 
         print("footer: the support server link")
         link = '<a href="https://discord.gg/feedsassa" target="_blank" rel="noopener"'
-        check(m.templates.env.globals["support_server_url"] == "https://discord.gg/feedsassa",
+        check(common.templates.env.globals["support_server_url"] == "https://discord.gg/feedsassa",
               "read from SUPPORT_SERVER_URL")
         for path in ("/privacy", "/terms", "/guilds"):
             page = c.get(path).text
             check(link in page and ">Support server</a>" in page, "set: linked on " + path)
-        m.templates.env.globals["support_server_url"] = None
+        common.templates.env.globals["support_server_url"] = None
         try:
             page = c.get("/privacy").text
             check("Support server" not in page and "discord.gg" not in page, "unset: no link")
         finally:
-            m.templates.env.globals["support_server_url"] = "https://discord.gg/feedsassa"
+            common.templates.env.globals["support_server_url"] = "https://discord.gg/feedsassa"
 
         print("session key: never the public placeholder")
         for what, value in (("the .env.example placeholder", "your_random_secret_key_here"),
                             ("unset", None), ("blank", "   ")):
-            key = m._session_key(value)
-            check(len(key) == 64 and key != (value or "").strip() and key != m._session_key(value),
+            key = common._session_key(value)
+            check(len(key) == 64 and key != (value or "").strip() and key != common._session_key(value),
                   "%s: a new random key each time, never the given value" % what)
-        check(m._session_key("  " + "k" * 40 + " ") == "k" * 40, "a real key is used as it is (trimmed)")
-        check(m.WEBAPP_SECRET_KEY == "panel-test-secret", "this test's own key was kept")
+        check(common._session_key("  " + "k" * 40 + " ") == "k" * 40, "a real key is used as it is (trimmed)")
+        check(common.WEBAPP_SECRET_KEY == "panel-test-secret", "this test's own key was kept")
 
         print("helpers")
-        check(m.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False
-              and m.feed_videos_on({"embed_template": None}) is True
-              and m.feed_videos_on({"embed_template": "not json"}) is True, "feed_videos_on")
-        check(m.feed_adult_filter_on({"embed_template": '{"adult_filter": false}'}) is False
-              and m.feed_adult_filter_on({"embed_template": None}) is True
-              and m.feed_adult_filter_on({"embed_template": "not json"}) is True, "feed_adult_filter_on")
-        check(m.feed_categories({"embed_template": '{"categories": ["X", " Y "]}'}) == ["X", "Y"], "json text")
-        check(m.feed_categories({"embed_template": json.dumps(json.dumps({"categories": ["Z"]}))}) == ["Z"],
+        check(feed_rules.feed_videos_on({"embed_template": '{"video_followups": false}'}) is False
+              and feed_rules.feed_videos_on({"embed_template": None}) is True
+              and feed_rules.feed_videos_on({"embed_template": "not json"}) is True, "feed_videos_on")
+        check(feed_rules.feed_adult_filter_on({"embed_template": '{"adult_filter": false}'}) is False
+              and feed_rules.feed_adult_filter_on({"embed_template": None}) is True
+              and feed_rules.feed_adult_filter_on({"embed_template": "not json"}) is True, "feed_adult_filter_on")
+        check(feed_rules.feed_categories({"embed_template": '{"categories": ["X", " Y "]}'}) == ["X", "Y"], "json text")
+        check(feed_rules.feed_categories({"embed_template": json.dumps(json.dumps({"categories": ["Z"]}))}) == ["Z"],
               "a JSON string holding the object")
-        check(m.feed_categories({"embed_template": None}) == [] and
-              m.feed_categories({"embed_template": "not json"}) == [], "no template, bad json")
+        check(feed_rules.feed_categories({"embed_template": None}) == [] and
+              feed_rules.feed_categories({"embed_template": "not json"}) == [], "no template, bad json")
 finally:
     api.shutdown()
     asyncio.run(admin_sql(f'DROP DATABASE IF EXISTS "{DB_NAME}" WITH (FORCE)'))

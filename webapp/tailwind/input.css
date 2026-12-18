@@ -1,6 +1,8 @@
 @import "tailwindcss" source("../templates");
 /* Classes the dashboard script adds and removes. */
 @source "../static/dashboard.js";
+/* Classes in the privacy policy's and terms' HTML, which Python builds. */
+@source "../routes/legal_pages.py";
 
 @theme {
   /* ── Dashboard-inspired dark palette ─────────────────────────────── */

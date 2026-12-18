@@ -17,7 +17,7 @@ POST_RETRIES = max(0, FAILURE_THRESHOLD - 2)
 # The most feeds one server can have, enabled or not (FeedCog.add_feed, the
 # /feeds Add buttons). The bot is public and polls every feed each minute, so
 # one server can't make it fetch an unbounded number of URLs. The web panel
-# keeps a copy (webapp.main.MAX_FEEDS_PER_GUILD); tests/test_panel_template.py
+# keeps a copy (webapp.feed_rules.MAX_FEEDS_PER_GUILD); tests/test_panel_template.py
 # checks the two match.
 MAX_FEEDS_PER_GUILD = 50
 
@@ -31,7 +31,7 @@ def feed_limit_text(count: int) -> str:
 def ended_feed_text(url: str) -> Optional[str]:
     """Why a feed at this URL could never post, or None. Reddit ended its RSS
     feeds on 13 November 2026, with no replacement: their addresses only answer
-    errors now. The web panel keeps a copy (webapp.main.ended_feed_text);
+    errors now. The web panel keeps a copy (webapp.feed_rules.ended_feed_text);
     tests/test_panel_template.py checks the two match."""
     try:
         host = (urlsplit(url.strip()).hostname or "").rstrip(".")
@@ -57,7 +57,7 @@ def embed_template_for(name: str, feed_url: str, color: int) -> dict:
 
 def new_feed_template(name: str, feed_url: str, color: int) -> dict:
     """What /feeds gives a new feed: its card template, as a Components V2 card.
-    The web panel keeps a copy (webapp.main._new_feed_template), since its image
+    The web panel keeps a copy (webapp.feed_rules._new_feed_template), since its image
     has no bot code; tests/test_panel_template.py checks the two match."""
     return {**embed_template_for(name, feed_url, color), "cv2": True}
 

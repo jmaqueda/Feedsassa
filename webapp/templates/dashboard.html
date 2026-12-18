@@ -56,10 +56,7 @@
     </div>
 
     {% if feeds %}
-    {# Scrolls from about 9 feeds on; "Add feed" stays in view below it. The
-       side margin and padding keep the scrollbar off the rows. dashboard.js
-       shows a feed's form when it's opened and keeps the list's position. #}
-    <div id="feed-list" class="space-y-2 mb-4 max-h-128 overflow-y-auto -mx-1 px-1">
+    <div class="space-y-2 mb-4">
       {% for feed in feeds %}
       <details class="rounded-lg bg-surface-2 group">
         {# The badges go below the name when both don't fit (phones). #}
