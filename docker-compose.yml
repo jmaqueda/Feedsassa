@@ -8,9 +8,11 @@ x-logging: &logging
     max-file: "3"
 
 services:
-  # PostgreSQL Database
+  # PostgreSQL Database. Every image here is pinned by digest (a tag can be
+  # re-pushed with other contents); Dependabot proposes new digests. The
+  # backup service uses the same postgres image.
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: tausendsassa-db
     restart: unless-stopped
     logging: *logging
@@ -133,7 +135,7 @@ services:
   # Cloudflare dashboard, route the panel's hostname to http://webapp:8081.
   # See DEPLOY.md.
   cloudflared:
-    image: cloudflare/cloudflared:2026.10.7
+    image: cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
     container_name: tausendsassa-tunnel
     restart: unless-stopped
     logging: *logging
@@ -153,7 +155,7 @@ services:
   # that sleeps or restarts still gets one a day. Dumps older than
   # BACKUP_KEEP_DAYS days are removed. File names are in UTC.
   backup:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: tausendsassa-backup
     restart: unless-stopped
     logging: *logging

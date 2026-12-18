@@ -112,9 +112,16 @@ Both images pin every Python library, dependencies included (`requirements.txt`,
 them as their header comments say, and the CI's pip-audit step checks both.
 The CI also runs pyflakes' checks (`flake8==7.5.0 --select=F`, no style
 rules) over the code and tests. Its actions are pinned to full commit SHAs
-with the version in a comment (`uses: owner/action@<sha>  # v1.2.3`);
-Dependabot (`.github/dependabot.yml`) proposes updates as one weekly pull
-request. The bot and panel containers drop every Linux capability
+with the version in a comment (`uses: owner/action@<sha>  # v1.2.3`).
+Every image is pinned by digest (`name:tag@sha256:...`): both Dockerfiles'
+`python:3.11-slim` (the same digest in both), Compose's postgres (the
+database and the backup service, the same digest) and cloudflared, and the
+CI's test database. Dependabot (`.github/dependabot.yml`) proposes new
+action SHAs and image digests, one weekly pull request per kind; it doesn't
+cover the CI's test database, so update that digest by hand. A changed
+`image:` line recreates that container at the next deploy, even for the same
+image (the database restarts for a few seconds; the bot and panel reconnect
+on their own). The bot and panel containers drop every Linux capability
 (`cap_drop: [ALL]`) and can't gain any (`security_opt:
 no-new-privileges:true`): both run as UID 1000 and bind ports above 1024, so
 they need none; a change that needs root or a capability must say why.
@@ -562,10 +569,12 @@ requests with a timeout; SQL text built only in its `BUILDS_SQL` list and
 update_feed's column allowlist; log calls don't print secret-named values
 (`LOGS_REVIEWED` for reviewed ones); a secret scan of the files git would
 track, never `.env`, naming file, line and kind only; `.env.example`
-placeholders; ignore files; non-root images, pinned libraries and images,
+placeholders; ignore files; non-root images, pinned libraries, every image
+pinned by digest,
 127.0.0.1 ports, Compose's `:?` secrets, no capabilities and
 no-new-privileges for the bot and panel; the CI token read-only, no event
-text in a step, actions pinned to commit SHAs, Dependabot for them;
+text in a step, actions pinned to commit SHAs, Dependabot for actions and
+images;
 templates escape all but the legal pages' HTML). A new
 exception to one of its rules goes in its list with the reason.
 `test_panel_feeds.py` (panel feed forms: categories, colour, Videos, adult filter, Log

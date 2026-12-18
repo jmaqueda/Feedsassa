@@ -1,5 +1,8 @@
 # Tausendsassa Discord Bot - Docker Image
-FROM python:3.11-slim
+# Base image pinned by digest: a tag can be re-pushed with other contents, a
+# digest can't. Dependabot proposes new digests; keep both Dockerfiles on the
+# same one.
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \

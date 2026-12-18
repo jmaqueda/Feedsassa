@@ -33,9 +33,10 @@ jobs:
     services:
       # For tests/test_panel_feeds.py, which creates and drops its own database.
       # pg_isready over TCP: the entrypoint's first-run server listens on the
-      # socket only, so this passes once the real server is up.
+      # socket only, so this passes once the real server is up. Pinned by
+      # digest like docker-compose.yml's (Dependabot doesn't update this one).
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_PASSWORD: test
         options: >-

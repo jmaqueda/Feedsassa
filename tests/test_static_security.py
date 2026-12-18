@@ -15,8 +15,8 @@ the bot: the kind of rules a security linter (Bandit) and a secret scanner
   ignored by git and Docker.
 - Containers run as a non-root user, the bot and panel without capabilities
   and with no-new-privileges, the panel binds to 127.0.0.1 only, nothing is
-  privileged, images and libraries are pinned, and Compose refuses to start
-  without the secrets.
+  privileged, every image (base images, Compose, CI) is pinned by digest,
+  libraries are pinned, and Compose refuses to start without the secrets.
 - The CI workflow's token is read-only, no untrusted text reaches a shell,
   and its actions are pinned to commit SHAs (Dependabot updates them).
 - Templates escape everything except the legal pages' own HTML.
@@ -437,8 +437,15 @@ check({"**/.env", "**/.env.*"} <= dockerignore and any(d.startswith("backups") f
 
 # ── Containers ───────────────────────────────────────────────────────
 print("containers")
+# name:tag@sha256:<64 hex>: the tag for people and Dependabot, the digest decides.
+PINNED_IMAGE = re.compile(r"[a-z0-9./_-]+:[\w.-]+@sha256:[0-9a-f]{64}")
+bases = {}
 for dockerfile, user in (("Dockerfile", "botuser"), ("Dockerfile.webapp", "appuser")):
     lines = [line.strip() for line in text(dockerfile).splitlines() if line.strip() and not line.startswith("#")]
+    froms = [line.split()[1] for line in lines if line.upper().startswith("FROM ")]
+    bases[dockerfile] = froms
+    check(froms and all(PINNED_IMAGE.fullmatch(f) for f in froms),
+          f"{dockerfile} builds on an image pinned by digest: {froms}")
     users = [line.split()[1] for line in lines if line.upper().startswith("USER ")]
     check(users and users[-1] == user, f"{dockerfile} runs as {user}, not root")
     check(not any(re.match(r"ADD\s+https?://", line, re.I) for line in lines),
@@ -449,6 +456,7 @@ for dockerfile, user in (("Dockerfile", "botuser"), ("Dockerfile.webapp", "appus
     unpinned = [line for line in installs
                 if not re.search(r"-r requirements[\w.]*\.txt", line) and not re.search(r"\S+==\S+", line)]
     check(installs and not unpinned, f"{dockerfile} installs only pinned libraries" + report(unpinned))
+check(bases["Dockerfile"] == bases["Dockerfile.webapp"], "both images build on the same base (one Python for both)")
 check(re.search(r"useradd --uid 1000\b", text("Dockerfile")), "the bot's user is UID 1000 (the setup scripts chown to it)")
 for req in ("requirements.txt", "requirements.webapp.txt"):
     entries = [line.split("#")[0].strip() for line in text(req).splitlines() if line.split("#")[0].strip()]
@@ -472,8 +480,11 @@ risky = [w for w in ("privileged:", "network_mode: host", "docker.sock", "cap_ad
          if w in body]
 check(not risky, "no privileged containers, host networking, Docker socket or added capabilities" + report(risky))
 images = re.findall(r"^\s*image:\s*(\S+)", body, re.M)
-check(images and all(":" in i and not i.endswith(":latest") for i in images),
-      f"every image has a fixed version: {sorted(set(images))}")
+loose = sorted({i for i in images if not PINNED_IMAGE.fullmatch(i)})
+check(len(images) >= 3 and not loose, f"every Compose image is pinned by digest ({len(images)} images)"
+      + report(loose))
+postgres = {i for i in images if i.startswith("postgres:")}
+check(len(postgres) == 1, f"the database and the backup service use the same postgres image: {sorted(postgres)}")
 for key in ("DISCORD_TOKEN", "DB_PASSWORD", "BOT_API_SECRET", "WEBAPP_SECRET_KEY", "DISCORD_CLIENT_SECRET"):
     uses = re.findall(r"\$\{" + key + r"(:\?|:-|\})", body)
     check(uses and all(u == ":?" for u in uses), f"Compose won't start without {key} (${{{key}:?...}})")
@@ -512,10 +523,14 @@ for wf in sorted((REPO / ".github" / "workflows").glob("*.y*ml")):
           " comment (a tag can be moved to other code)" + report(loose))
     tools = re.findall(r"pipx run (\S+)", w)
     check(all("==" in t for t in tools), f"{name}: tools it installs are pinned: {tools}")
+    service_images = re.findall(r"^\s+image:\s*(\S+)", w, re.M)
+    loose = [i for i in service_images if not PINNED_IMAGE.fullmatch(i)]
+    check(not loose, f"{name}: its service containers are pinned by digest ({len(service_images)})" + report(loose))
 
 dependabot = (REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8")
-check(re.search(r"package-ecosystem:\s*\"?github-actions\"?", dependabot) and "interval:" in dependabot,
-      "Dependabot proposes updates to the pinned actions")
+ecosystems = set(re.findall(r"package-ecosystem:\s*\"?([\w-]+)\"?", dependabot))
+check({"github-actions", "docker", "docker-compose"} <= ecosystems and dependabot.count("interval:") >= 3,
+      f"Dependabot proposes updates to the pinned actions and images: {sorted(ecosystems)}")
 
 # ── Templates ────────────────────────────────────────────────────────
 print("templates escape what they show")

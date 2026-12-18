@@ -1,7 +1,10 @@
-# Dependabot keeps the GitHub Actions in .github/workflows/ current. They're
-# pinned to full commit SHAs with the version in a comment
-# (`uses: owner/action@<sha>  # v1.2.3`); Dependabot updates both and opens
-# one pull request a week for all of them, which the Tests workflow then runs.
+# Dependabot keeps pinned versions current, one pull request a week per kind,
+# which the Tests workflow then runs:
+# - the GitHub Actions in .github/workflows/, pinned to full commit SHAs with
+#   the version in a comment (`uses: owner/action@<sha>  # v1.2.3`);
+# - the base image of both Dockerfiles and the images in docker-compose.yml,
+#   pinned by digest (`image: name:tag@sha256:...`). The CI's test database
+#   (tests.yml, services) isn't covered: update its digest by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,4 +13,20 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      compose-images:
         patterns: ["*"]
