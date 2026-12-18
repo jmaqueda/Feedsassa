@@ -292,6 +292,7 @@ async def post_tests():
                                  bot=types.SimpleNamespace(db=DB), _get_session=_sess, get_or_create_webhook=_hook)
     stub._post_video_followup = types.MethodType(FeedCog._post_video_followup, stub)
     stub._post_raw_video_url = types.MethodType(FeedCog._post_raw_video_url, stub)
+    stub._entry_label = FeedCog._entry_label  # names the entry in a post_failed Log entry
     ch = types.SimpleNamespace(id=42)
 
     def entry(**kw):
@@ -383,6 +384,35 @@ async def post_tests():
     hook = BadHook()
     posts, _ = await FeedCog._post_cv2(stub, 1, cfg, ch, [entry(_video_url=W("F-Koz2-ciZI"))])
     check(posts == 1 and kinds(hook) == ["card"], "video post failure doesn't undo the card")
+
+    print("replacing a message whose edit failed")
+    gif = "https://i.imgur.com/abc123.gifv"
+    hook = Hook()
+    p_u = await FeedCog._post_cv2(stub, 1, cfg, ch, [entry(description="see " + gif, is_update=True, message_info=(5, 42))])
+    check(kinds(hook) == ["player:" + gif, "delete"] and hook.calls[1] == ("delete", 5) and p_u == (1, 0),
+          "a card that became a GIF link: the link first, then the old card is deleted")
+    hook = BadHook()
+    p_u = await FeedCog._post_cv2(stub, 1, cfg, ch, [entry(description="see " + gif, is_update=True, message_info=(5, 42))])
+    check(kinds(hook) == [] and p_u == (0, 0), "the GIF link is refused: the old card stays")
+
+    class EditFails(Hook):
+        async def edit_message(self, mid, **kw):
+            self.calls.append(("edit", kw))
+            raise discord.HTTPException(types.SimpleNamespace(status=503, reason="x"), "boom")
+
+    hook = EditFails()
+    legacy = entry(title="T", footer={"text": "Feed"}, is_update=True, message_info=(5, 42))
+    p_u = await FeedCog._post_embeds(stub, 1, cfg, ch, [legacy])
+    check(kinds(hook) == ["edit", "card", "delete"] and hook.calls[2] == ("delete", 5) and p_u == (1, 0),
+          "legacy embed whose edit failed: posted again and the old one deleted, not shown twice")
+
+    class EditAndSendFail(EditFails):
+        async def send(self, **kw):
+            raise discord.HTTPException(types.SimpleNamespace(status=400, reason="x"), "refused")
+
+    hook = EditAndSendFail()
+    p_u = await FeedCog._post_embeds(stub, 1, cfg, ch, [legacy])
+    check(kinds(hook) == ["edit"] and p_u == (0, 0), "legacy embed refused too: the old one stays")
 
     await session.close()
     await runner.cleanup()

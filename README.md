@@ -87,6 +87,8 @@ and the bot's messages still use the original name.
   - Previewing a feed in `/feeds` no longer leaves a webhook behind each time.
   - `/feeds` buttons and forms no longer undo a change made in the web panel while `/feeds` was open.
   - Imgur `.gifv` links are posted as they are, not cut to `.gif`.
+  - A card whose update Discord refuses keeps its old version instead of disappearing, and a failed update of a classic embed no longer posts the entry twice.
+  - A brief network or Discord error no longer makes the bot leave an extra webhook in the channel (Discord allows 15 per channel; past that, feeds posted as the bot).
   - One entry with an invalid character code (such as `&#99999999999;`) no longer stops its whole feed from posting.
   - Adding a Bluesky feed in `/feeds` no longer fails when Bluesky is slow to answer.
   - The panel's feed URL checker always says why a check failed (it could show an empty error).
@@ -99,7 +101,10 @@ and the bot's messages still use the original name.
 ```
 bot.py              Startup, logging, intents, cog loading
 cogs/
-  feeds.py          Feed polling and posting, health, Log events
+  feeds.py          Feed polling, adding, editing and removing feeds
+  feeds_posting.py  Posting cards, follow-ups, Post latest, retries
+  feeds_health.py   Failed deliveries, turning feeds off, feed alerts
+  feeds_webhooks.py Each channel's feed webhook
   feedback.py       /feedback, feed card Feedback button, DM listener
   help.py           /help
   owner.py          /servers and join/leave alerts, for the bot owner only

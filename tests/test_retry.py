@@ -113,7 +113,7 @@ class Hook:
     def __init__(self):
         self.refuse = lambda kw: False
         self.edit_fails = False
-        self.tries, self.sent, self.edited = 0, [], []
+        self.tries, self.sent, self.edited, self.deleted = 0, [], [], []
 
     async def send(self, **kw):
         self.tries += 1
@@ -128,7 +128,7 @@ class Hook:
         self.edited.append(message_id)
 
     async def delete_message(self, message_id):
-        pass
+        self.deleted.append((message_id, len(self.sent)))  # with how many posts were out by then
 
 
 class Repo:
@@ -329,6 +329,19 @@ async def main():
     await poll(t)
     check(t.hook.tries == 1 and t.repo.forgot == [] and t.repo.entries[(1, "n1")].message_id == 55,
           "a failed edit isn't offered again: its record and message stay")
+    check(t.hook.deleted == [], "the new card was refused, so the old one isn't deleted")
+
+    print("a card whose edit fails is replaced, and only then deleted")
+    t = make_cog()
+    t.repo.entries[(1, "n1")] = PostedEntry(guild_id=1, guid="n1", message_id=55, channel_id=5,
+                                            content_hash="old")
+    t.session.body = feed_xml(("n1", "Edited news"))
+    t.hook.edit_fails = True
+    await poll(t)
+    check(len(t.hook.sent) == 1 and t.hook.deleted == [(55, 1)],
+          "the new card is posted first, then the old one deleted: %s" % t.hook.deleted)
+    check(t.repo.entries[(1, "n1")].message_id not in (None, 55) and streak(t) == 0,
+          "the record points at the new card, and it counts as delivered")
 
     print("a video-only entry (YouTube channel feeds) is retried if its post failed")
     t = make_cog()

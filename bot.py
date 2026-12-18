@@ -101,7 +101,7 @@ class Tausendsassa(commands.Bot):
             command_prefix=commands.when_mentioned,
             intents=intents,
             # The bot never pings anyone: its messages quote feed entries, server
-            # and feed names. Feed posts also pass it themselves (cogs.feeds).
+            # and feed names. Feed posts also pass it themselves (cogs.feeds_posting).
             allowed_mentions=discord.AllowedMentions.none(),
             allowed_installs=discord.app_commands.AppInstallationType(guild=True, user=False),
             allowed_contexts=discord.app_commands.AppCommandContext(

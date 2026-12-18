@@ -176,14 +176,19 @@ async def test_post_cv2():
         session = aiohttp.ClientSession()
 
         class Hook:
-            def __init__(self, fail_edit=False):
+            def __init__(self, fail_edit=False, fail_send=False):
                 self.calls = []
-                self.fail_edit = fail_edit
+                self.fail_edit, self.fail_send = fail_edit, fail_send
 
             async def send(self, **kw):
                 files = kw.get("files") or []
                 self.calls.append(("send", kw, [(f.filename, f.fp.read()) for f in files]))
+                if self.fail_send:
+                    raise discord.HTTPException(types.SimpleNamespace(status=400, reason="x"), "refused")
                 return types.SimpleNamespace(id=999, publish=None)
+
+            async def delete_message(self, message_id):
+                self.calls.append(("delete", message_id, []))
 
             async def edit_message(self, message_id, **kw):
                 files = kw.get("attachments") or []
@@ -206,6 +211,7 @@ async def test_post_cv2():
         stub._get_session = get_session
         stub.get_or_create_webhook = get_hook
         stub._post_raw_video_url = None
+        stub._entry_label = FeedsCog._entry_label  # names the entry in a post_failed Log entry
         stub._post_video_followup = types.MethodType(FeedsCog._post_video_followup, stub)
         stub.hook = hook
 
@@ -263,8 +269,16 @@ async def test_post_cv2():
         stub.hook = Hook(fail_edit=True)
         await FeedsCog._post_cv2(stub, 1, cfg, channel, [entry(is_update=True, message_info=(555, 42))])
         kinds = [c[0] for c in stub.hook.calls]
-        check(kinds == ["edit", "send"] and stub.hook.calls[-1][2] == [("feed_image.jpg", JPEG)],
+        check(kinds[:2] == ["edit", "send"] and stub.hook.calls[1][2] == [("feed_image.jpg", JPEG)],
               "failed edit -> fresh send still carries the full image")
+        check(kinds == ["edit", "send", "delete"] and stub.hook.calls[2][1] == 555,
+              "the old card is deleted after the new one is out, not before")
+
+        stub.hook = Hook(fail_edit=True, fail_send=True)
+        posts, updates = await FeedsCog._post_cv2(stub, 1, cfg, channel, [entry(is_update=True, message_info=(555, 42))])
+        kinds = [c[0] for c in stub.hook.calls]
+        check(kinds == ["edit", "send"] and (posts, updates) == (0, 0),
+              "Discord refuses the edit and the new card: the old card stays (nothing deleted)")
         await session.close()
     finally:
         await runner.cleanup()

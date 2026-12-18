@@ -15,13 +15,11 @@ import socket
 import sys
 import threading
 import time
-import types
 from pathlib import Path
 
 REPO = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(REPO))
 
-import aiohttp
 import discord
 import feedparser
 from aiohttp import web
@@ -274,7 +272,7 @@ async def main():
 asyncio.run(main())
 
 print("feed cards: no pings, no hidden links")
-from cogs.feeds import NO_MENTIONS
+from cogs.feeds_posting import NO_MENTIONS
 check(not NO_MENTIONS.everyone and NO_MENTIONS.users is False and NO_MENTIONS.roles is False,
       "feed posts allow no mentions (@everyone, users, roles)")
 view = feeds_cv2.build_entry_view({"title": "Free](https://evil.example) [x", "url": "https://real.example/a",

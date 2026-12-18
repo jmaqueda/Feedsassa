@@ -13,8 +13,16 @@ Code, containers and the bot's own messages still say "Tausendsassa".
 
 ```
 bot.py                 startup, logging (LOG_LEVEL), default intents, cog list
-cogs/feeds.py          FeedCog: poll loop, posting (CV2 + legacy embeds), health,
-                       webhooks, feed CRUD used by /feeds, Log events
+cogs/feeds.py          FeedCog: its state, feed CRUD used by /feeds, the poll and
+                       cleanup loops, listeners, /feeds; inherits the three below
+                       (their methods are FeedCog's: tests and callers use
+                       `FeedCog.<method>` wherever it's written)
+cogs/feeds_posting.py  FeedPosting: posting (CV2 + legacy embeds), follow-ups,
+                       Post latest, delivery and retries, NO_MENTIONS
+cogs/feeds_health.py   FeedHealth: failed deliveries, turning feeds off, feed
+                       alerts and owner DMs, deleted channels, which channel a
+                       feed may post to (`_delivery_channel`), _guild_id_of
+cogs/feeds_webhooks.py FeedWebhooks: each channel's webhook and its cache
 cogs/feedback.py       /feedback, FeedCardFeedbackButton registration, DM listener
 cogs/help.py           /help (body from resources/commands.md)
 cogs/owner.py          /servers, the bot owner's command, in OWNER_GUILD_ID only;
@@ -307,7 +315,7 @@ out of the built image (`docker create`, then `docker cp`).
   made for it. Tags come from `core.html_tags` (`tags`, `attributes`);
   `test_html_tags.py` times every reader, so add new ones there.
 - **Feed posts never ping**: every feed post, edit, video follow-up and
-  /feeds preview passes `AllowedMentions.none()` (`cogs.feeds.NO_MENTIONS`;
+  /feeds preview passes `AllowedMentions.none()` (`cogs.feeds_posting.NO_MENTIONS`;
   the preview in `feeds_add` builds its own): entry text can say @everyone and
   webhooks may always mention everyone, and webhooks made from the cache don't
   use the bot's own default (also none, `bot.py`).
@@ -396,7 +404,12 @@ Card layout: `## [title](url)`, byline with a dynamic timestamp, description
 (cut to 500 chars in `feeds_rss._create_embed`, without a repeated title),
 MediaGallery, then Open + Feedback buttons.
 Posted through a per-channel webhook with the feed's name and avatar; falls back
-to the bot user if webhooks are denied.
+to the bot user if webhooks are denied. A cached webhook is replaced only when
+Discord says it's gone (404) or refuses it; a network or 5xx error keeps it
+(`feeds_webhooks._PASSING_ERRORS`), since each new one would stay in the
+channel (Discord allows 15). An update whose edit fails, or a card that becomes a
+bare link, posts a new message and deletes the old one only once that's out
+(`feeds_posting._delete_replaced`): if Discord refuses the new one, the old stays.
 
 - **RSS/Atom**: thumbnail from OpenGraph or media tags.
 - **Reddit** ended its RSS feeds on 13 November 2026. A `reddit.com` feed URL is
@@ -539,7 +552,9 @@ same, on a throwaway database, for other panel routes that write. It patches a
 setting on the module that reads it: `webapp.common` (BOT_OWNER_ID,
 BOT_API_BASE, BOT_API_SECRET), `webapp.main` (HTTPS_ONLY, `_BASE_ORIGIN`),
 `webapp.routes.feeds` (POST_LATEST_TIMEOUT); a name imported elsewhere is a
-copy, so patching it there changes nothing.
+copy, so patching it there changes nothing. The same goes for the feed cog's
+settings: `FAILURE_THRESHOLD` is read by `cogs.feeds` (fetch alerts) and
+`cogs.feeds_health` (turning a feed off), `POST_RETRIES` by `cogs.feeds_posting`.
 
 ## Known limitations
 

@@ -11,6 +11,7 @@ from pathlib import Path
 REPO = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(REPO))
 
+import aiohttp
 import asyncpg
 import discord
 
@@ -685,15 +686,20 @@ async def main():
     class CachedHook:
         _state = None
 
-        def __init__(self, gone=False):
-            self.gone = gone
+        def __init__(self, gone=False, error=None):
+            self.gone, self.error = gone, error
 
         async def fetch(self):
             if self.gone:
                 raise discord.NotFound(types.SimpleNamespace(status=404, reason="Not Found"), "Unknown Webhook")
+            if self.error:
+                raise self.error
+
+    made = []  # webhooks create_webhook made
 
     async def create_webhook(name, reason):
-        return CachedHook()
+        made.append(CachedHook())
+        return made[-1]
 
     async def _noop(*a):
         return None
@@ -711,6 +717,23 @@ async def main():
     stub._webhook_cache[2] = CachedHook(gone=True)
     await FeedCog.get_or_create_webhook(stub, channel, "ANN")
     check("was deleted" in events.rows[-1]["message"], "a deleted webhook being replaced is recorded")
+    for error, what in ((discord.DiscordServerError(types.SimpleNamespace(status=503, reason="x"), "down"),
+                         "a Discord 5xx"),
+                        (aiohttp.ClientConnectionError("reset"), "a network error"),
+                        (asyncio.TimeoutError(), "a timeout")):
+        kept = CachedHook(error=error)
+        stub._webhook_cache[2] = kept
+        before, rows = len(made), len(events.rows)
+        got = await FeedCog.get_or_create_webhook(stub, channel, "ANN")
+        check(got is kept and len(made) == before and stub._webhook_cache[2] is kept and len(events.rows) == rows,
+              f"{what} while checking it: the cached webhook is used, no new one left in the channel")
+    refused = CachedHook(error=discord.HTTPException(types.SimpleNamespace(status=401, reason="x"),
+                                                     "Invalid Webhook Token"))
+    stub._webhook_cache[2] = refused
+    before = len(made)
+    got = await FeedCog.get_or_create_webhook(stub, channel, "ANN")
+    check(got is made[-1] and len(made) == before + 1 and stub._webhook_cache[2] is got,
+          "a webhook Discord refuses (401) is replaced")
     check(all(r["source"] == "bot" and r["actor_id"] is None for r in events.rows),
           "webhooks the bot makes while posting have no actor")
     admin = types.SimpleNamespace(id=7, display_name="Admin")

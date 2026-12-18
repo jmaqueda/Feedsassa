@@ -19,7 +19,7 @@ router = APIRouter()
 
 # ── Feed monitor channel ────────────────────────────────────────────────────
 # The bot posts a one-line notice there when a feed keeps failing, recovers,
-# or is turned off after failed deliveries (cogs/feeds.py _notify_monitor).
+# or is turned off after failed deliveries (cogs/feeds_health.py _notify_monitor).
 
 @router.post("/guild/{guild_id}/monitor-channel")
 async def monitor_channel_update(
